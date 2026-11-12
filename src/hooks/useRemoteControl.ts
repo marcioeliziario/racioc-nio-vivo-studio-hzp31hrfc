@@ -98,7 +98,7 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
   }, [isMac])
 
   /* ---------- Realtime: mudanças na sessão ---------- */
-  useRealtime<RemoteSession & { id: string }>(
+  useRealtime<RemoteSession>(
     'remote_sessions',
     (event) => {
       const record = event.record
@@ -121,7 +121,7 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
   )
 
   /* ---------- Realtime: comandos (só o Mac consome) ---------- */
-  useRealtime<RemoteCommand & { id: string }>(
+  useRealtime<RemoteCommand>(
     'remote_commands',
     (event) => {
       const cmd = event.record

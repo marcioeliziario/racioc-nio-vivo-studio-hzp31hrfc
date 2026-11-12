@@ -1,7 +1,8 @@
 /** Controle remoto por iPad: sessões de pareamento e comandos via PocketBase. */
 import pb from '@/lib/pocketbase/client'
+import type { RecordModel } from 'pocketbase'
 
-export interface RemoteSession {
+export interface RemoteSession extends RecordModel {
   id: string
   owner: string
   controller: string
@@ -16,7 +17,7 @@ export interface RemoteSession {
   updated: string
 }
 
-export interface RemoteCommand {
+export interface RemoteCommand extends RecordModel {
   id: string
   session: string
   owner: string
