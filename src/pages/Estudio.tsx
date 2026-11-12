@@ -89,6 +89,7 @@ const Estudio = () => {
   const [useScreen, setUseScreen] = useState(false)
   const [images, setImages] = useState<Record<string, HTMLImageElement>>({})
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null)
+  const [mediaTick, setMediaTick] = useState(0)
 
   const canvasRefs = useRef<Partial<Record<AspectKey, HTMLCanvasElement | null>>>({})
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -265,7 +266,8 @@ const Estudio = () => {
         return
       }
       // dá um frame para o vídeo começar a produzir imagem
-      await new Promise((resolve) => setTimeout(resolve, 400))
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      setMediaTick((t) => t + 1)
     }
     setResults([])
     if (config.countdown > 0) {

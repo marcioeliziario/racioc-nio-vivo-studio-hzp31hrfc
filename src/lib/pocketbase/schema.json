@@ -29,19 +29,14 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": [
@@ -84,12 +79,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "rascunho",
-            "em_gravacao",
-            "gravado",
-            "publicado"
-          ]
+          "selectValues": ["rascunho", "em_gravacao", "gravado", "publicado"]
         },
         {
           "name": "prompt_text",
@@ -120,24 +110,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_studio_projects_owner ON studio_projects (owner, updated DESC)"
-      ]
+      "indexes": ["CREATE INDEX idx_studio_projects_owner ON studio_projects (owner, updated DESC)"]
     },
     {
       "name": "studio_slides",
@@ -193,30 +176,21 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "imagem",
-            "pdf",
-            "tela"
-          ]
+          "selectValues": ["imagem", "pdf", "tela"]
         },
         {
           "name": "created",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
       "indexes": [
@@ -301,24 +275,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE UNIQUE INDEX idx_studio_settings_owner ON studio_settings (owner)"
-      ]
+      "indexes": ["CREATE UNIQUE INDEX idx_studio_settings_owner ON studio_settings (owner)"]
     },
     {
       "name": "studio_takes",
@@ -350,10 +317,7 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": [
-            "16:9",
-            "9:16"
-          ]
+          "selectValues": ["16:9", "9:16"]
         },
         {
           "name": "filename",
@@ -390,24 +354,17 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate"
-          ]
+          "autodateTriggers": ["onCreate"]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": [
-            "onCreate",
-            "onUpdate"
-          ]
+          "autodateTriggers": ["onCreate", "onUpdate"]
         }
       ],
-      "indexes": [
-        "CREATE INDEX idx_studio_takes_project ON studio_takes (project, created DESC)"
-      ]
+      "indexes": ["CREATE INDEX idx_studio_takes_project ON studio_takes (project, created DESC)"]
     }
   ]
 }
