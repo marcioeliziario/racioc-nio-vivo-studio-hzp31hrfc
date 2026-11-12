@@ -8,6 +8,7 @@ import Login from './pages/Login'
 import Biblioteca from './pages/Biblioteca'
 import Estudio from './pages/Estudio'
 import Configuracoes from './pages/Configuracoes'
+import Controle from './pages/Controle'
 import NotFound from './pages/NotFound'
 
 const RequireAuth = ({ children }: { children: React.ReactNode }) => {
@@ -45,6 +46,7 @@ const App = () => (
             <Route path="/biblioteca" element={<Biblioteca />} />
             <Route path="/estudio/:projectId" element={<Estudio />} />
             <Route path="/configuracoes" element={<Configuracoes />} />
+            <Route path="/controle" element={<Controle />} />
           </Route>
           <Route path="*" element={<NotFound />} />
         </Routes>

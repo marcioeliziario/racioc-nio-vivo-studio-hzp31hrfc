@@ -32,6 +32,8 @@ export interface RemoteControllerState {
   revoke: () => Promise<void>
   requestPairing: (codeOrKey: string, byCode: boolean, deviceLabel: string) => Promise<void>
   sendAdvance: () => Promise<void>
+  /** iPad: encerra só a sessão local (as regras do PocketBase não deixam o iPad alterar o status). */
+  forgetLocal: () => void
 }
 
 const phaseOf = (session: RemoteSession | null): RemotePhase => {
@@ -221,6 +223,15 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
     await remoteService.sendCommand(current, 'avancar_slide', seq, {})
   }, [])
 
+  const forgetLocal = useCallback(() => {
+    window.localStorage.removeItem('rv_remote_session_key')
+    appliedSeq.current = -1
+    executedIds.current = new Set()
+    setSession(null)
+    setLastCommand(null)
+    setExecCount(0)
+  }, [])
+
   const stateJson = session?.current_state_json ?? ''
   const studioState = useMemo<StudioState | null>(() => {
     if (!stateJson) return null
@@ -246,6 +257,7 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
     revoke,
     requestPairing,
     sendAdvance,
+    forgetLocal,
   }
 }
 

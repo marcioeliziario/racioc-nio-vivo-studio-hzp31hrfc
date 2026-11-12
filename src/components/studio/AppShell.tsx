@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { FilmIcon, LayoutGrid, LogOut, Settings } from 'lucide-react'
+import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone } from 'lucide-react'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils'
 const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
+  { to: '/controle', label: 'Controle remoto', icon: Smartphone },
 ]
 
 export const BrandMark = ({ compact = false }: { compact?: boolean }) => (
