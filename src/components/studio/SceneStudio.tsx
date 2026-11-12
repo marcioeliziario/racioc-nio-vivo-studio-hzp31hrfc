@@ -290,11 +290,15 @@ const SceneStudio = ({
     const load = async () => {
       try {
         const existing = await sceneService.list()
-        if (!existing.some((t) => t.builtIn)) {
-          // primeira vez deste usuário: semeia os 4 modelos oficiais
+        const hasBuiltin = existing.some((t) => t.builtIn)
+        if (!hasBuiltin) {
+          // primeira vez deste usuário: semeia os 4 modelos oficiais (idempotente:
+          // evita duplicar quando existem criados pelo próprio usuário, mas nada built-in)
           const { BUILT_IN_SCENES } = await import('@/lib/studio/builtinScenes')
           for (const scene of BUILT_IN_SCENES) {
-            await sceneService.create(scene.name, scene.frames)
+            if (!existing.some((t) => t.name === scene.name)) {
+              await sceneService.create(scene.name, scene.frames, true)
+            }
           }
           setTemplates(await sceneService.list())
         } else {

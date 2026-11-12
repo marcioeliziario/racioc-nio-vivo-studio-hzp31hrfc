@@ -200,12 +200,16 @@ export const sceneService = {
     return rows.map(toTemplate)
   },
 
-  async create(name: string, frames: Record<AspectKey, FrameConfig>): Promise<SceneTemplate> {
+  async create(
+    name: string,
+    frames: Record<AspectKey, FrameConfig>,
+    builtIn = false,
+  ): Promise<SceneTemplate> {
     const record = await scenes().create<StudioScene>({
       owner: ownerId(),
       name,
       config: { frames },
-      built_in: false,
+      built_in: builtIn,
     })
     return toTemplate(record)
   },
