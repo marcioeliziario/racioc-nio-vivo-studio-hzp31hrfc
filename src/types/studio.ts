@@ -22,6 +22,7 @@ export interface SlideFrame {
   offsetX: number
   offsetY: number
   background: 'claro' | 'escuro' | 'marca'
+  visible: boolean
 }
 
 export interface PromptFrame {
@@ -31,10 +32,42 @@ export interface PromptFrame {
   opacity: number
 }
 
+/** Camadas que compõem um quadro, do fundo para a frente */
+export type SceneLayerName = 'slide' | 'camera' | 'title' | 'logo'
+
+export interface TitleFrame {
+  visible: boolean
+  text: string
+  /** Posição e tamanho normalizados (0..1) da caixa do título */
+  x: number
+  y: number
+  w: number
+  h: number
+  /** Tamanho da fonte em px na referência de largura 1920 */
+  fontSize: number
+  color: string
+  opacity: number
+}
+
+export interface LogoFrame {
+  visible: boolean
+  /** true desenha a marca textual no lugar da imagem enviada */
+  useText: boolean
+  /** Posição normalizada; a altura deriva da proporção da imagem */
+  x: number
+  y: number
+  w: number
+  opacity: number
+}
+
 export interface FrameConfig {
   camera: CameraFrame
   slide: SlideFrame
   prompt: PromptFrame
+  title: TitleFrame
+  logo: LogoFrame
+  /** Ordem de sobreposição das camadas, do fundo para a frente */
+  layers: SceneLayerName[]
   /** 'apresentacao' = slide de fundo; 'camada_cheia' = câmera ocupando o quadro */
   mode: 'apresentacao' | 'camada_cheia'
 }
@@ -60,6 +93,16 @@ export interface StudioProject {
   config: StudioConfig | null
   thumbnail?: string
   last_opened?: string
+  created: string
+  updated: string
+}
+
+export interface StudioScene {
+  id: string
+  owner: string
+  name: string
+  config: { frames?: Partial<Record<AspectKey, FrameConfig>> } | null
+  built_in: boolean
   created: string
   updated: string
 }

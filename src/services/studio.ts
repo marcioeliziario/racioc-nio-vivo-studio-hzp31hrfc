@@ -3,8 +3,11 @@ import pb from '@/lib/pocketbase/client'
 import { defaultConfig } from '@/lib/studio/presets'
 import type {
   AspectKey,
+  FrameConfig,
+  SceneLayerName,
   StudioConfig,
   StudioProject,
+  StudioScene,
   StudioSettings,
   StudioSlide,
 } from '@/types/studio'
@@ -13,6 +16,7 @@ const projects = () => pb.collection('studio_projects')
 const slides = () => pb.collection('studio_slides')
 const settings = () => pb.collection('studio_settings')
 const takes = () => pb.collection('studio_takes')
+const scenes = () => pb.collection('studio_scenes')
 
 /** id do usuário autenticado — as regras de acesso exigem owner = @request.auth.id */
 const ownerId = () => (pb.authStore.record as { id?: string } | null)?.id ?? ''
@@ -35,6 +39,18 @@ const mergeFrame = (base: StudioConfig, incoming: Partial<StudioConfig>, aspect:
     camera: { ...frameBase.camera, ...(frameIn?.camera ?? {}) },
     slide: { ...frameBase.slide, ...(frameIn?.slide ?? {}) },
     prompt: { ...frameBase.prompt, ...(frameIn?.prompt ?? {}) },
+    title: { ...frameBase.title, ...(frameIn?.title ?? {}) },
+    logo: { ...frameBase.logo, ...(frameIn?.logo ?? {}) },
+    // ordem de camadas: aceita somente nomes válidos; completa o que faltar
+    layers: (() => {
+      const valid: SceneLayerName[] = ['slide', 'camera', 'title', 'logo']
+      const incoming = Array.isArray(frameIn?.layers) ? frameIn.layers : []
+      const merged = [
+        ...incoming.filter((l) => valid.includes(l)),
+        ...valid.filter((l) => !incoming.includes(l)),
+      ]
+      return merged
+    })(),
   }
 }
 
@@ -158,3 +174,76 @@ export const studioService = {
 
 export const aspectLabel = (aspect: AspectKey) =>
   aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'
+
+/* ---------- Modelos de cenas (studio_scenes) ---------- */
+
+export interface SceneTemplate {
+  id: string
+  name: string
+  builtIn: boolean
+  /** frames completos por aspecto (já mesclados com os defaults) */
+  frames: Record<AspectKey, FrameConfig>
+}
+
+const toTemplate = (scene: StudioScene): SceneTemplate => {
+  const base = defaultConfig()
+  const frames: Record<AspectKey, FrameConfig> = {
+    '16:9': mergeConfig({ ...base, ...(scene.config ?? {}) } as StudioConfig).frames['16:9'],
+    '9:16': mergeConfig({ ...base, ...(scene.config ?? {}) } as StudioConfig).frames['9:16'],
+  }
+  return { id: scene.id, name: scene.name, builtIn: scene.built_in, frames }
+}
+
+export const sceneService = {
+  async list(): Promise<SceneTemplate[]> {
+    const rows = await scenes().getFullList<StudioScene>({ sort: '-created' })
+    return rows.map(toTemplate)
+  },
+
+  async create(name: string, frames: Record<AspectKey, FrameConfig>): Promise<SceneTemplate> {
+    const record = await scenes().create<StudioScene>({
+      owner: ownerId(),
+      name,
+      config: { frames },
+      built_in: false,
+    })
+    return toTemplate(record)
+  },
+
+  async update(id: string, patch: { name?: string; frames?: Record<AspectKey, FrameConfig> }) {
+    const body: Record<string, unknown> = {}
+    if (patch.name !== undefined) body.name = patch.name
+    if (patch.frames !== undefined) body.config = { frames: patch.frames }
+    return scenes().update<StudioScene>(id, body as never)
+  },
+
+  async remove(id: string) {
+    return scenes().delete(id)
+  },
+}
+
+/** Valida o JSON de um modelo importado; devolve os frames prontos para aplicar. */
+export const validateSceneImport = (value: unknown): Record<AspectKey, FrameConfig> => {
+  if (typeof value !== 'object' || value === null) {
+    throw new Error('O arquivo não contém um modelo válido.')
+  }
+  const raw = value as Record<string, unknown>
+  const config = (raw.config ?? {}) as Record<string, unknown>
+  const source = (raw.frames ?? config.frames ?? raw) as Record<string, unknown>
+  const base = defaultConfig()
+  const out = {} as Record<AspectKey, FrameConfig>
+  let found = false
+  for (const aspect of ['16:9', '9:16'] as AspectKey[]) {
+    if (source[aspect] && typeof source[aspect] === 'object') {
+      out[aspect] = mergeConfig({
+        ...base,
+        frames: { ...base.frames, [aspect]: source[aspect] as FrameConfig },
+      }).frames[aspect]
+      found = true
+    } else {
+      out[aspect] = base.frames[aspect]
+    }
+  }
+  if (!found) throw new Error('Nenhum layout de 16:9 ou 9:16 encontrado no arquivo.')
+  return out
+}

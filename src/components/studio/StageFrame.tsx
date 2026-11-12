@@ -1,10 +1,10 @@
 /**
  * Palco de prévia: duas molduras independentes (16:9 e 9:16) desenhadas em
- * canvas com o mesmo renderizador usado na gravação. A câmera pode ser
- * arrastada e redimensionada dentro de cada moldura.
+ * canvas com o mesmo renderizador usado na gravação. Câmera, título e
+ * logomarca podem ser arrastados e redimensionados dentro de cada moldura.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AspectKey, FrameConfig, StudioSlide } from '@/types/studio'
+import type { AspectKey, FrameConfig, SceneLayerName, StudioSlide } from '@/types/studio'
 import { BRAND, frameSize } from '@/lib/studio/presets'
 import { drawPreview, type SceneSources } from '@/lib/studio/scene'
 import { drawStrokes } from '@/lib/studio/annotations'
@@ -15,7 +15,10 @@ interface StageFrameProps {
   frame: FrameConfig
   quality: 'fhd' | 'hd'
   sources: SceneSources
+  logo: HTMLImageElement | null
   active: boolean
+  selectedLayer: SceneLayerName | null
+  onSelectLayer: (layer: SceneLayerName | null) => void
   onActivate: () => void
   onFrameChange: (patch: Partial<FrameConfig>) => void
   strokes: Stroke[]
@@ -36,9 +39,37 @@ interface StageFrameProps {
   onError?: (message: string) => void
 }
 
+interface ElementRect {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Caixa do elemento selecionável no quadro, ou null quando não visível */
+const elementRect = (frame: FrameConfig, layer: SceneLayerName): ElementRect | null => {
+  if (layer === 'camera') {
+    return frame.camera.visible
+      ? { x: frame.camera.x, y: frame.camera.y, w: frame.camera.w, h: frame.camera.h }
+      : null
+  }
+  if (layer === 'title') {
+    const title = frame.title
+    return title.visible && (title.text || '').trim()
+      ? { x: title.x, y: title.y, w: title.w, h: title.h }
+      : null
+  }
+  if (layer === 'logo') {
+    const logo = frame.logo
+    const ratio = 0.35 // proporção aproximada da marca textual
+    return logo.visible ? { x: logo.x, y: logo.y, w: logo.w, h: logo.w * ratio } : null
+  }
+  return null // slide ocupa o fundo inteiro: sem alça própria
+}
+
 type DragMode =
-  | { kind: 'move'; startX: number; startY: number; origin: { x: number; y: number } }
-  | { kind: 'resize'; startX: number; startY: number; origin: { w: number; h: number } }
+  | { layer: SceneLayerName; kind: 'move'; startX: number; startY: number; origin: ElementRect }
+  | { layer: SceneLayerName; kind: 'resize'; startX: number; startY: number; origin: ElementRect }
   | null
 
 export const StageFrame = ({
@@ -46,7 +77,10 @@ export const StageFrame = ({
   frame,
   quality,
   sources,
+  logo,
   active,
+  selectedLayer,
+  onSelectLayer,
   onActivate,
   onFrameChange,
   strokes,
@@ -68,9 +102,8 @@ export const StageFrame = ({
   const localCanvas = useRef<HTMLCanvasElement | null>(null)
   const rafRef = useRef<number | null>(null)
   const dragRef = useRef<DragMode>(null)
-  const [dragging, setDragging] = useState(false)
+  const [dragging, setDragging] = useState<SceneLayerName | null>(null)
   const [annotating, setAnnotating] = useState(false)
-  const overlayRef = useRef<HTMLCanvasElement | null>(null)
 
   const setCanvas = useCallback(
     (node: HTMLCanvasElement | null) => {
@@ -103,6 +136,7 @@ export const StageFrame = ({
             aspect,
             frame,
             sources,
+            logo,
             watermark: showWatermark,
             brandName,
             promptText,
@@ -129,6 +163,7 @@ export const StageFrame = ({
     aspect,
     brandName,
     frame,
+    logo,
     promptFontSize,
     promptMirrored,
     promptText,
@@ -151,6 +186,34 @@ export const StageFrame = ({
     }
   }
 
+  /** Elemento mais à frente (na ordem de camadas) sob o ponteiro */
+  const hitLayer = (point: { x: number; y: number }): SceneLayerName | null => {
+    const order = [...frame.layers].reverse()
+    for (const layer of order) {
+      const rect = elementRect(frame, layer)
+      if (!rect) continue
+      if (
+        point.x >= rect.x &&
+        point.x <= rect.x + rect.w &&
+        point.y >= rect.y &&
+        point.y <= rect.y + rect.h
+      ) {
+        return layer
+      }
+    }
+    return null
+  }
+
+  const patchElement = (layer: SceneLayerName, rect: ElementRect) => {
+    if (layer === 'camera') {
+      onFrameChange({ camera: { ...frame.camera, x: rect.x, y: rect.y, w: rect.w, h: rect.h } })
+    } else if (layer === 'title') {
+      onFrameChange({ title: { ...frame.title, x: rect.x, y: rect.y, w: rect.w, h: rect.h } })
+    } else if (layer === 'logo') {
+      onFrameChange({ logo: { ...frame.logo, x: rect.x, y: rect.y, w: rect.w } })
+    }
+  }
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     onActivate()
     const point = toNormalized(event)
@@ -161,30 +224,21 @@ export const StageFrame = ({
       return
     }
     if (!dragEnabled) return
-    const insideCamera =
-      point.x >= frame.camera.x &&
-      point.x <= frame.camera.x + frame.camera.w &&
-      point.y >= frame.camera.y &&
-      point.y <= frame.camera.y + frame.camera.h
-    if (!insideCamera || !frame.camera.visible) return
+    const layer = hitLayer(point)
+    if (!layer) {
+      onSelectLayer(null)
+      return
+    }
+    onSelectLayer(layer)
+    const rect = elementRect(frame, layer)
+    if (!rect) return
     event.currentTarget.setPointerCapture(event.pointerId)
     const nearCorner =
-      Math.abs(point.x - (frame.camera.x + frame.camera.w)) < 0.04 &&
-      Math.abs(point.y - (frame.camera.y + frame.camera.h)) < 0.06
-    setDragging(true)
+      Math.abs(point.x - (rect.x + rect.w)) < 0.05 && Math.abs(point.y - (rect.y + rect.h)) < 0.07
+    setDragging(layer)
     dragRef.current = nearCorner
-      ? {
-          kind: 'resize',
-          startX: point.x,
-          startY: point.y,
-          origin: { w: frame.camera.w, h: frame.camera.h },
-        }
-      : {
-          kind: 'move',
-          startX: point.x,
-          startY: point.y,
-          origin: { x: frame.camera.x, y: frame.camera.y },
-        }
+      ? { layer, kind: 'resize', startX: point.x, startY: point.y, origin: rect }
+      : { layer, kind: 'move', startX: point.x, startY: point.y, origin: rect }
   }
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -195,22 +249,17 @@ export const StageFrame = ({
     }
     const drag = dragRef.current
     if (!drag) return
+    const origin = drag.origin
     if (drag.kind === 'move') {
       const dx = point.x - drag.startX
       const dy = point.y - drag.startY
-      const x = Math.min(1 - frame.camera.w, Math.max(0, drag.origin.x + dx))
-      const y = Math.min(1 - frame.camera.h, Math.max(0, drag.origin.y + dy))
-      onFrameChange({ camera: { ...frame.camera, x, y } })
+      const x = Math.min(1 - origin.w, Math.max(0, origin.x + dx))
+      const y = Math.min(1 - origin.h, Math.max(0, origin.y + dy))
+      patchElement(drag.layer, { ...origin, x, y })
     } else {
-      const w = Math.min(
-        1 - frame.camera.x,
-        Math.max(0.08, drag.origin.w + (point.x - drag.startX)),
-      )
-      const h = Math.min(
-        1 - frame.camera.y,
-        Math.max(0.08, drag.origin.h + (point.y - drag.startY)),
-      )
-      onFrameChange({ camera: { ...frame.camera, w, h } })
+      const w = Math.min(1 - origin.x, Math.max(0.06, origin.w + (point.x - drag.startX)))
+      const h = Math.min(1 - origin.y, Math.max(0.04, origin.h + (point.y - drag.startY)))
+      patchElement(drag.layer, { ...origin, w, h })
     }
   }
 
@@ -219,8 +268,39 @@ export const StageFrame = ({
       setAnnotating(false)
       onAnnotateEnd()
     }
-    if (dragging) setDragging(false)
+    if (dragging) setDragging(null)
     dragRef.current = null
+  }
+
+  const selectedRect = selectedLayer ? elementRect(frame, selectedLayer) : null
+
+  const renderSelection = (layer: SceneLayerName, rect: ElementRect) => {
+    const isSelected = selectedLayer === layer
+    const isDragging = dragging === layer
+    if (!dragEnabled || annotationTool) return null
+    return (
+      <div
+        className={`pointer-events-none absolute rounded-md border-2 transition-colors ${
+          isDragging
+            ? 'border-brand-gold'
+            : isSelected
+              ? 'border-brand-gold/90'
+              : 'border-brand-gold/0 group-hover:border-brand-gold/50'
+        }`}
+        style={{
+          left: `${rect.x * 100}%`,
+          top: `${rect.y * 100}%`,
+          width: `${rect.w * 100}%`,
+          height: `${rect.h * 100}%`,
+        }}
+      >
+        <span
+          className={`absolute -bottom-1.5 -right-1.5 h-3.5 w-3.5 rounded-sm border-2 border-brand-gold bg-white/90 ${
+            isSelected || isDragging ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+          }`}
+        />
+      </div>
+    )
   }
 
   return (
@@ -254,24 +334,10 @@ export const StageFrame = ({
         onPointerCancel={onPointerUp}
       >
         <canvas ref={setCanvas} className="h-full w-full" />
-        <canvas ref={overlayRef} className="pointer-events-none absolute inset-0 hidden" />
-        {frame.camera.visible && dragEnabled && !annotationTool ? (
-          <div
-            className={`pointer-events-none absolute rounded-md border-2 transition-colors ${
-              dragging
-                ? 'border-brand-gold'
-                : 'border-brand-gold/0 group-hover:border-brand-gold/70'
-            }`}
-            style={{
-              left: `${frame.camera.x * 100}%`,
-              top: `${frame.camera.y * 100}%`,
-              width: `${frame.camera.w * 100}%`,
-              height: `${frame.camera.h * 100}%`,
-            }}
-          >
-            <span className="absolute -bottom-2 -right-2 h-4 w-4 rounded-sm border-2 border-brand-gold bg-white/90 opacity-0 transition-opacity group-hover:opacity-100" />
-          </div>
-        ) : null}
+        {(['camera', 'title', 'logo'] as SceneLayerName[]).map((layer) => {
+          const rect = elementRect(frame, layer)
+          return rect ? renderSelection(layer, rect) : null
+        })}
         {annotationTool ? (
           <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/55 px-2 py-1 text-[10px] font-medium text-white/85">
             {annotationTool === 'caneta'
@@ -284,7 +350,21 @@ export const StageFrame = ({
         ) : null}
       </div>
       <div className="mt-2 flex w-full items-center justify-between px-1 text-[10px] text-muted-foreground">
-        <span>{frame.camera.visible ? 'Câmera visível' : 'Câmera oculta'}</span>
+        <span>
+          {selectedRect
+            ? `Selecionado: ${
+                selectedLayer === 'camera'
+                  ? 'Câmera'
+                  : selectedLayer === 'title'
+                    ? 'Título'
+                    : selectedLayer === 'logo'
+                      ? 'Logomarca'
+                      : 'Slide'
+              }`
+            : frame.camera.visible
+              ? 'Câmera visível'
+              : 'Câmera oculta'}
+        </span>
         <span>{BRAND.studio}</span>
       </div>
     </div>

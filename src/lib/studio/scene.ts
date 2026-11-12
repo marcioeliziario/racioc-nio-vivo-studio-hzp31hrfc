@@ -285,6 +285,79 @@ const drawBrandMark = (ctx: CanvasRenderingContext2D, w: number, h: number, opts
   ctx.restore()
 }
 
+const drawTitle = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: SceneOptions) => {
+  const title = opts.frame.title
+  if (!title || !title.visible) return
+  const text = (title.text || '').trim()
+  if (!text) return
+  const boxW = Math.max(0.05, title.w) * w
+  const boxH = Math.max(0.03, title.h) * h
+  const bx = title.x * w
+  const by = title.y * h
+  // fontSize é definido na referência de largura 1920
+  const fontSize = Math.max(10, title.fontSize || 56) * (w / 1920)
+  const lineHeight = fontSize * 1.3
+  ctx.save()
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, title.opacity ?? 1))
+  ctx.textBaseline = 'top'
+  // quebra o texto nas linhas que cabem na caixa
+  ctx.font = `600 ${Math.round(fontSize)}px Montserrat, Inter, sans-serif`
+  const words = text.split(/\s+/)
+  const lines: string[] = []
+  let current = ''
+  for (const word of words) {
+    const test = current ? `${current} ${word}` : word
+    if (ctx.measureText(test).width > boxW && current) {
+      lines.push(current)
+      current = word
+    } else {
+      current = test
+    }
+  }
+  if (current) lines.push(current)
+  const visible = lines.slice(0, Math.max(1, Math.floor(boxH / lineHeight)))
+  ctx.fillStyle = title.color || '#FFFFFF'
+  ctx.shadowColor = 'rgba(0,0,0,0.55)'
+  ctx.shadowBlur = Math.min(w, h) * 0.012
+  visible.forEach((line, i) => {
+    ctx.fillText(line, bx, by + lineHeight * i)
+  })
+  ctx.restore()
+}
+
+const drawLogo = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: SceneOptions) => {
+  const logo = opts.frame.logo
+  if (!logo || !logo.visible) return
+  const img = opts.logo && opts.logo.complete && opts.logo.naturalWidth > 0 ? opts.logo : null
+  if (!img && !opts.watermark) return
+  const lw = Math.max(0.03, logo.w) * w
+  const lx = logo.x * w
+  const ly = logo.y * h
+  ctx.save()
+  ctx.globalAlpha = Math.max(0.05, Math.min(1, logo.opacity ?? 1))
+  if (img) {
+    const ratio = img.naturalHeight / img.naturalWidth
+    const lh = lw * ratio
+    ctx.drawImage(img, lx, ly, lw, lh)
+  } else {
+    // marca textual no lugar da imagem não enviada
+    const unit = w / 100
+    const fontSize = Math.max(10, lw * 0.3)
+    ctx.font = `600 ${Math.round(fontSize)}px Montserrat, Inter, sans-serif`
+    ctx.textBaseline = 'top'
+    const label = (opts.brandName || BRAND.name).toUpperCase()
+    ctx.strokeStyle = 'rgba(198,154,59,0.9)'
+    ctx.lineWidth = Math.max(1.2, unit * 0.2)
+    const markW = fontSize * 1.1
+    ctx.beginPath()
+    ctx.arc(lx + markW / 2, ly + fontSize / 2, markW / 2, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fillStyle = 'rgba(255,255,255,0.86)'
+    ctx.fillText(label, lx + markW + unit * 0.8, ly)
+  }
+  ctx.restore()
+}
+
 /** Desenha o quadro completo de um formato no canvas informado. */
 export const drawFrame = (
   canvas: HTMLCanvasElement,
@@ -312,12 +385,22 @@ export const drawFrame = (
       ctx.drawImage(video, rect.x, rect.y, rect.w, rect.h)
     }
   } else {
-    drawSlide(ctx, w, h, opts)
-    drawCamera(ctx, w, h, opts)
+    for (const layer of opts.frame.layers) {
+      if (layer === 'slide') drawSlide(ctx, w, h, opts)
+      else if (layer === 'camera') drawCamera(ctx, w, h, opts)
+      else if (layer === 'title') drawTitle(ctx, w, h, opts)
+      else if (layer === 'logo') drawLogo(ctx, w, h, opts)
+    }
   }
 
   annotations?.draw(ctx, w, h)
   drawPrompt(ctx, w, h, opts)
+  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera) {
+    // Nesse modo as camadas normais não foram compostas: título e logomarca
+    // ainda precisam aparecer sobre a câmera em tela cheia.
+    drawTitle(ctx, w, h, opts)
+    drawLogo(ctx, w, h, opts)
+  }
   drawBrandMark(ctx, w, h, opts)
   ctx.restore()
 }

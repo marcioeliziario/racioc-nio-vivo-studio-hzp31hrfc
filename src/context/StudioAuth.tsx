@@ -29,7 +29,9 @@ const isAuthError = (error: unknown) => {
 }
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<StudioUser | null>((pb.authStore.record as StudioUser) || null)
+  const [user, setUser] = useState<StudioUser | null>(
+    (pb.authStore.record as unknown as StudioUser) || null,
+  )
   const [isLoading, setIsLoading] = useState(true)
 
   useEffect(() => {

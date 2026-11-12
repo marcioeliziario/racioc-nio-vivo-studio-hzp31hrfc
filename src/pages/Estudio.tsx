@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import StageFrame from '@/components/studio/StageFrame'
+import SceneStudio from '@/components/studio/SceneStudio'
 import Teleprompter from '@/components/studio/Teleprompter'
 import { useMediaDevices } from '@/hooks/useMediaDevices'
 import { useStudioRecorder } from '@/hooks/useStudioRecorder'
@@ -59,6 +60,7 @@ import type {
   AspectKey,
   FrameConfig,
   RecordingResult,
+  SceneLayerName,
   StudioProject,
   StudioSettings,
   StudioSlide,
@@ -90,6 +92,7 @@ const Estudio = () => {
   const [images, setImages] = useState<Record<string, HTMLImageElement>>({})
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null)
   const [mediaTick, setMediaTick] = useState(0)
+  const [selectedLayer, setSelectedLayer] = useState<SceneLayerName | null>(null)
 
   const canvasRefs = useRef<Partial<Record<AspectKey, HTMLCanvasElement | null>>>({})
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -193,6 +196,14 @@ const Estudio = () => {
     updateConfig({
       ...config,
       frames: { ...config.frames, [activeAspect]: { ...frame, ...patch } },
+    })
+  }
+
+  /** Substitui os frames informados (usado ao aplicar/importar um modelo de cena). */
+  const applyFrames = (frames: Partial<Record<AspectKey, FrameConfig>>) => {
+    updateConfig({
+      ...config,
+      frames: { ...config.frames, ...frames },
     })
   }
 
@@ -633,7 +644,10 @@ const Estudio = () => {
               showPrompt={config.frames['16:9'].prompt.visible}
               showWatermark={config.showWatermark}
               brandName={brandName}
+              logo={logoImg}
               dragEnabled={!annotations.tool}
+              selectedLayer={activeAspect === '16:9' ? selectedLayer : null}
+              onSelectLayer={setSelectedLayer}
               canvasRef={(node) => {
                 canvasRefs.current['16:9'] = node
               }}
@@ -664,7 +678,10 @@ const Estudio = () => {
               showPrompt={config.frames['9:16'].prompt.visible}
               showWatermark={config.showWatermark}
               brandName={brandName}
+              logo={logoImg}
               dragEnabled={!annotations.tool}
+              selectedLayer={activeAspect === '9:16' ? selectedLayer : null}
+              onSelectLayer={setSelectedLayer}
               canvasRef={(node) => {
                 canvasRefs.current['9:16'] = node
               }}
@@ -882,6 +899,9 @@ const Estudio = () => {
                 <TabsTrigger value="slides" className="text-xs">
                   Slides
                 </TabsTrigger>
+                <TabsTrigger value="cenas" className="text-xs">
+                  Cenas
+                </TabsTrigger>
                 <TabsTrigger value="quadro" className="text-xs">
                   Quadro
                 </TabsTrigger>
@@ -949,6 +969,20 @@ const Estudio = () => {
                     Importe um PDF (cada página vira um slide) ou imagens JPG/PNG/WebP.
                   </p>
                 ) : null}
+              </TabsContent>
+
+              <TabsContent value="cenas" className="m-0 p-3">
+                <SceneStudio
+                  config={config}
+                  project={project}
+                  frame={frame}
+                  aspect={activeAspect}
+                  selectedLayer={selectedLayer}
+                  onSelectLayer={setSelectedLayer}
+                  onFrameChange={patchFrame}
+                  onApplyFrames={applyFrames}
+                  logoAvailable={Boolean(logoImg)}
+                />
               </TabsContent>
 
               <TabsContent value="quadro" className="m-0 space-y-4 p-3">
