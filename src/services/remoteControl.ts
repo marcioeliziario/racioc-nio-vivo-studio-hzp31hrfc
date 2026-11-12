@@ -10,6 +10,7 @@ export interface RemoteSession {
   session_key: string
   status: 'aguardando' | 'aprovada' | 'revogada' | 'expirada'
   device_label: string
+  current_state_json: string
   expires_at: string
   created: string
   updated: string
@@ -30,6 +31,10 @@ export interface RemoteCommand {
   updated: string
 }
 
+/** Apelidos usados pelo hook de controle remoto. */
+export type RemoteSessionDoc = RemoteSession
+export type RemoteCommandDoc = RemoteCommand
+
 /** Prazo de uso do código de pareamento (minutos). */
 export const PAIRING_TTL_MINUTES = 15
 
@@ -49,14 +54,19 @@ const randomKey = () => {
   return out
 }
 
+const randomPairingCode = () => String(Math.floor(100000 + Math.random() * 900000))
+
+export const isSessionExpired = (session: Pick<RemoteSession, 'expires_at'>) =>
+  Boolean(session?.expires_at) && new Date(session.expires_at).getTime() < Date.now()
+
 export const pairingCodeUrl = (sessionKey: string) =>
   `${window.location.origin}/controle?sessao=${encodeURIComponent(sessionKey)}`
 
 export const remoteService = {
-  /** Cria uma sessão no Mac: gera o código temporário de 6 dígitos e a chave do QR. */
-  async createSession(projectId: string): Promise<RemoteSession> {
+  /** Mac: cria uma sessão — gera o código temporário de 6 dígitos e a chave do QR. */
+  async createSession(projectId: string | null): Promise<RemoteSession> {
     const expires = new Date(Date.now() + PAIRING_TTL_MINUTES * 60_000)
-    // Revoga sessões pendentes anteriores para o código antigo parar de valer.
+    // Expira sessões pendentes anteriores para o código antigo parar de valer.
     const previous = await sessions().getFullList<RemoteSession>({
       filter: pb.filter("owner = {:o} && status = 'aguardando'", { o: ownerId() }),
     })
@@ -65,19 +75,33 @@ export const remoteService = {
         .update<RemoteSession>(old.id, { status: 'expirada' })
         .catch(() => undefined)
     }
-    return sessions().create<RemoteSession>({
+    const body: Record<string, unknown> = {
       owner: ownerId(),
-      project: projectId,
-      pairing_code: String(Math.floor(100000 + Math.random() * 900000)),
+      pairing_code: randomPairingCode(),
       session_key: randomKey(),
       status: 'aguardando',
       expires_at: expires.toISOString(),
-    })
+    }
+    if (projectId) body.project = projectId
+    // O código tem índice único: repete até achar um código livre.
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await sessions().create<RemoteSession>(body)
+      } catch (error) {
+        if (attempt === 2) throw error
+        body.pairing_code = randomPairingCode()
+      }
+    }
+    throw new Error('Não foi possível gerar o código de pareamento.')
   },
 
-  /** Lista as sessões deste usuário (dono ou controlador aprovado). */
-  async listSessions(): Promise<RemoteSession[]> {
-    return sessions().getFullList<RemoteSession>({ sort: '-created' })
+  /** Mac: sessão mais recente do usuário (dono). */
+  async latestSession(): Promise<RemoteSession | null> {
+    const list = await sessions().getList<RemoteSession>(1, 1, {
+      filter: pb.filter('owner = {:o}', { o: ownerId() }),
+      sort: '-created',
+    })
+    return list.items[0] ?? null
   },
 
   /** iPad: procura uma sessão pelo código informado. */
@@ -100,17 +124,22 @@ export const remoteService = {
     return list.items[0] ?? null
   },
 
-  /** iPad: solicita o pareamento (marca o controlador e informa o aparelho). */
+  /** iPad: solicita o pareamento — vincula o controlador num pedido ainda pendente. */
   async requestPairing(sessionId: string, deviceLabel: string): Promise<RemoteSession> {
     return sessions().update<RemoteSession>(sessionId, {
       controller: ownerId(),
       device_label: deviceLabel.slice(0, 120),
-      status: 'aprovada',
+      status: 'aguardando',
     })
   },
 
-  /** iPad: recusa/cancela o pareamento antes da aprovação do Mac. */
-  async cancelPairing(sessionId: string): Promise<RemoteSession> {
+  /** Mac: aprova a solicitação que chegou. */
+  async approveSession(sessionId: string): Promise<RemoteSession> {
+    return sessions().update<RemoteSession>(sessionId, { status: 'aprovada' })
+  },
+
+  /** Mac: rejeita a solicitação (a sessão deixa de valer). */
+  async rejectSession(sessionId: string): Promise<RemoteSession> {
     return sessions().update<RemoteSession>(sessionId, {
       controller: '',
       device_label: '',
@@ -118,17 +147,12 @@ export const remoteService = {
     })
   },
 
-  /** Mac: aprova a solicitação que chegou. */
-  async approve(sessionId: string): Promise<RemoteSession> {
-    return sessions().update<RemoteSession>(sessionId, { status: 'aprovada' })
-  },
-
   /** Mac: encerra o pareamento (botão Desconectar). */
-  async revoke(sessionId: string): Promise<RemoteSession> {
+  async revokeSession(sessionId: string): Promise<RemoteSession> {
     return sessions().update<RemoteSession>(sessionId, { status: 'revogada' })
   },
 
-  /** iPad: envia um comando (avançar/voltar slide) com idempotência. */
+  /** iPad: envia um comando (avançar/voltar slide) com identificador único. */
   async sendCommand(
     session: RemoteSession,
     type: RemoteCommand['type'],
@@ -138,7 +162,7 @@ export const remoteService = {
     return commands().create<RemoteCommand>({
       session: session.id,
       owner: session.owner,
-      controller: session.controller,
+      controller: ownerId(),
       client_id: randomKey(),
       seq,
       type,
@@ -147,11 +171,24 @@ export const remoteService = {
     })
   },
 
-  /** Mac: marca o comando como executado (idempotência: só executa uma vez). */
+  /** Mac: comandos desta sessão que ainda não foram confirmados como executados. */
+  async pendingCommands(sessionId: string): Promise<RemoteCommand[]> {
+    return commands().getFullList<RemoteCommand>({
+      filter: pb.filter('session = {:s} && executed = false', { s: sessionId }),
+      sort: 'seq',
+    })
+  },
+
+  /** Mac: marca o comando como executado (confirmação de execução). */
   async markExecuted(command: RemoteCommand): Promise<void> {
     await commands().update(command.id, {
       executed: true,
       executed_at: new Date().toISOString(),
     })
+  },
+
+  /** Mac: publica o estado atual do estúdio (slide ativo) para o iPad. */
+  async pushState(session: RemoteSession, state: Record<string, unknown>): Promise<void> {
+    await sessions().update(session.id, { current_state_json: JSON.stringify(state) })
   },
 }

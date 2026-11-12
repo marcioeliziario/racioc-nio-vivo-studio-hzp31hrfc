@@ -1,10 +1,9 @@
 /** Controle remoto por iPad (v0.0.6A.1): pareamento, comandos e estado da sessão. */
-import { useCallback, useEffect, useRef, useState } from 'react'
-import type { RecordModel } from 'pocketbase'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
-import { remoteService } from '@/services/remoteControl'
-import type { RemoteCommandDoc, RemoteSessionDoc } from '@/services/remoteControl'
+import { remoteService, isSessionExpired } from '@/services/remoteControl'
+import type { RemoteCommand, RemoteSession } from '@/services/remoteControl'
 
 export type RemotePhase =
   | 'off'
@@ -14,20 +13,30 @@ export type RemotePhase =
   | 'revogada'
   | 'expirada'
 
+export interface StudioState {
+  projectTitle: string
+  slideIndex: number
+  slideCount: number
+}
+
 export interface RemoteControllerState {
-  session: (RemoteSessionDoc & RecordModel) | null
+  session: RemoteSession | null
   phase: RemotePhase
   pendingApproval: boolean
-  lastCommand: RemoteCommandDoc | null
+  lastCommand: RemoteCommand | null
+  execCount: number
+  studioState: StudioState | null
   createSession: (projectId: string | null) => Promise<void>
   approve: () => Promise<void>
+  reject: () => Promise<void>
   revoke: () => Promise<void>
-  requestPairing: (code: string, deviceLabel: string) => Promise<void>
+  requestPairing: (codeOrKey: string, byCode: boolean, deviceLabel: string) => Promise<void>
   sendAdvance: () => Promise<void>
 }
 
-const phaseOf = (session: (RemoteSessionDoc & RecordModel) | null): RemotePhase => {
+const phaseOf = (session: RemoteSession | null): RemotePhase => {
   if (!session) return 'off'
+  if (isSessionExpired(session) && session.status === 'aguardando') return 'expirada'
   if (session.status === 'aprovada') return 'conectado'
   if (session.status === 'revogada') return 'revogada'
   if (session.status === 'expirada') return 'expirada'
@@ -36,41 +45,60 @@ const phaseOf = (session: (RemoteSessionDoc & RecordModel) | null): RemotePhase 
 }
 
 export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState => {
-  const [session, setSession] = useState<(RemoteSessionDoc & RecordModel) | null>(null)
-  const [lastCommand, setLastCommand] = useState<RemoteCommandDoc | null>(null)
-  const sessionRef = useRef<(RemoteSessionDoc & RecordModel) | null>(null)
-  const executedIds = useRef<Set<string>>(new Set())
+  const [session, setSession] = useState<RemoteSession | null>(null)
+  const [lastCommand, setLastCommand] = useState<RemoteCommand | null>(null)
+  const [execCount, setExecCount] = useState(0)
+  const sessionRef = useRef<RemoteSession | null>(null)
   const appliedSeq = useRef(-1)
+  const executedIds = useRef<Set<string>>(new Set())
 
   sessionRef.current = session
   const isMac = role === 'mac'
   const active = Boolean(session)
 
+  const resetTracking = () => {
+    appliedSeq.current = -1
+    executedIds.current = new Set()
+  }
+
   /* ---------- Mac: retoma a sessão aberta mais recente ---------- */
   useEffect(() => {
     if (!isMac) return
+    let cancelled = false
     remoteService
       .latestSession()
-      .then(setSession)
+      .then((found) => {
+        if (cancelled) return
+        setSession(found)
+        resetTracking()
+      })
       .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
   }, [isMac])
 
-  /* ---------- iPad: carrega a sessão do identificador guardado ---------- */
+  /* ---------- iPad: retoma a sessão guardada (QR ou código já aprovado) ---------- */
   useEffect(() => {
     if (isMac) return
     const stored = window.localStorage.getItem('rv_remote_session_key')
-    if (!stored)
-      return remoteService
-        .bySessionKey(stored)
-        .then((found) => {
-          if (found) setSession(found)
-          else window.localStorage.removeItem('rv_remote_session_key')
-        })
-        .catch(() => undefined)
+    if (!stored) return
+    let cancelled = false
+    remoteService
+      .findByKey(stored)
+      .then((found) => {
+        if (cancelled) return
+        if (found) setSession(found)
+        else window.localStorage.removeItem('rv_remote_session_key')
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
   }, [isMac])
 
   /* ---------- Realtime: mudanças na sessão ---------- */
-  useRealtime<RemoteSessionDoc & RecordModel>(
+  useRealtime<RemoteSession & { id: string }>(
     'remote_sessions',
     (event) => {
       const record = event.record
@@ -81,43 +109,71 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
         if (current && record.id !== current.id) return current
         return record
       })
-      // Ao aprovar, o iPad guarda o identificador da sessão para retomar.
+      // Ao aprovar, o iPad guarda a chave da sessão para retomar depois.
       if (role === 'ipad' && record.status === 'aprovada' && record.session_key) {
         window.localStorage.setItem('rv_remote_session_key', record.session_key)
+      }
+      if (role === 'ipad' && record.status === 'revogada') {
+        window.localStorage.removeItem('rv_remote_session_key')
       }
     },
     active,
   )
 
   /* ---------- Realtime: comandos (só o Mac consome) ---------- */
-  useRealtime<RemoteCommandDoc & RecordModel>(
+  useRealtime<RemoteCommand & { id: string }>(
     'remote_commands',
     (event) => {
       const cmd = event.record
       if (role !== 'mac') return
       const current = sessionRef.current
       if (!current || cmd.session !== current.id) return
-      if (cmd.owner !== pb.authStore.record?.id) return
+      if (current.status !== 'aprovada') return
+      if (cmd.executed) return
       if (executedIds.current.has(cmd.client_id)) return
       if (cmd.seq <= appliedSeq.current) return
-      if (cmd.executed) return
       executedIds.current.add(cmd.client_id)
       if (cmd.seq > appliedSeq.current) appliedSeq.current = cmd.seq
       setLastCommand(cmd)
       remoteService
-        .markExecuted(cmd.id)
+        .markExecuted(cmd)
         .catch(() => undefined)
-        .finally(() => setExecutedCount((c) => c + 1))
+        .finally(() => setExecCount((c) => c + 1))
     },
     active && isMac,
   )
 
+  /* ---------- Mac: recupera comandos perdidos (aba em segundo plano/reconnect) ---------- */
+  const sessionId = session?.id ?? ''
+  const sessionStatus = session?.status ?? ''
+  useEffect(() => {
+    if (!isMac || sessionStatus !== 'aprovada' || !sessionId) return
+    let cancelled = false
+    remoteService
+      .pendingCommands(sessionId)
+      .then((pending) => {
+        if (cancelled) return
+        for (const cmd of pending) {
+          if (executedIds.current.has(cmd.client_id)) continue
+          if (cmd.seq <= appliedSeq.current) continue
+          executedIds.current.add(cmd.client_id)
+          if (cmd.seq > appliedSeq.current) appliedSeq.current = cmd.seq
+          setLastCommand(cmd)
+          setExecCount((c) => c + 1)
+        }
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [isMac, sessionId, sessionStatus])
+
   const createSession = useCallback(async (projectId: string | null) => {
     const created = await remoteService.createSession(projectId)
     setSession(created)
-    appliedSeq.current = -1
-    executedIds.current = new Set()
+    resetTracking()
     setLastCommand(null)
+    setExecCount(0)
   }, [])
 
   const approve = useCallback(async () => {
@@ -126,33 +182,67 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
     setSession(await remoteService.approveSession(current.id))
   }, [])
 
+  const reject = useCallback(async () => {
+    const current = sessionRef.current
+    if (!current) return
+    setSession(await remoteService.rejectSession(current.id))
+    window.localStorage.removeItem('rv_remote_session_key')
+  }, [])
+
   const revoke = useCallback(async () => {
     const current = sessionRef.current
     if (!current) return
     setSession(await remoteService.revokeSession(current.id))
+    window.localStorage.removeItem('rv_remote_session_key')
   }, [])
 
-  const requestPairing = useCallback(async (code: string, deviceLabel: string) => {
-    const paired = await remoteService.pairByCode(code.trim(), deviceLabel)
-    setSession(paired)
-    if (paired.session_key) {
-      window.localStorage.setItem('rv_remote_session_key', paired.session_key)
-    }
-  }, [])
+  const requestPairing = useCallback(
+    async (codeOrKey: string, byCode: boolean, deviceLabel: string) => {
+      const found = byCode
+        ? await remoteService.findByCode(codeOrKey)
+        : await remoteService.findByKey(codeOrKey)
+      if (!found) throw new Error('Código não encontrado. Confira o número exibido no Mac.')
+      const device = navigator.userAgent.match(/iPad|iPhone/)
+        ? 'iPad (Safari)'
+        : deviceLabel || 'Navegador do iPad'
+      const paired = await remoteService.requestPairing(found.id, device)
+      setSession(paired)
+      if (paired.session_key) {
+        window.localStorage.setItem('rv_remote_session_key', paired.session_key)
+      }
+    },
+    [],
+  )
 
   const sendAdvance = useCallback(async () => {
     const current = sessionRef.current
     if (!current || current.status !== 'aprovada') return
-    await remoteService.sendCommand(current, 'avancar_slide', null)
+    const seq = Date.now() - 1700000000000 // sequência crescente por dispositivo
+    await remoteService.sendCommand(current, 'avancar_slide', seq, {})
   }, [])
+
+  const stateJson = session?.current_state_json ?? ''
+  const studioState = useMemo<StudioState | null>(() => {
+    if (!stateJson) return null
+    try {
+      const parsed = JSON.parse(stateJson) as StudioState
+      if (typeof parsed !== 'object' || parsed === null) return null
+      return parsed
+    } catch {
+      return null
+    }
+  }, [stateJson])
 
   return {
     session,
     phase: phaseOf(session),
     pendingApproval: phaseOf(session) === 'solicitado',
     lastCommand,
+    execCount,
+    studioState,
     createSession,
     approve,
+    reject,
     revoke,
     requestPairing,
     sendAdvance,
