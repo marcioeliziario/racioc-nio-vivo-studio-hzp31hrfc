@@ -1,7 +1,6 @@
-/* Global styles - Theme, font, utilities, animations and global components */
+/* Global styles - Identidade visual Raciocínio Vivo Studio */
 
-/* CHANGE THE FONT BELOW TO WHATEVER YOU WANT */
-@import url('https://fonts.googleapis.com/css2?family=Roboto:ital,wght@0,100..900;1,100..900&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=Montserrat:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
 
 @tailwind base;
 @tailwind components;
@@ -9,103 +8,100 @@
 
 @layer base {
   :root {
-    /* Change the colors to match the design system */
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    /* Fundo cinza-claro, texto grafite, dourado discreto */
+    --background: 220 14% 96%;
+    --foreground: 218 13% 17%;
 
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 218 13% 17%;
 
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
+    --popover-foreground: 218 13% 17%;
 
-    --primary: 222.2 84% 4.9%;
-    --primary-foreground: 210 40% 98%;
+    --primary: 218 14% 17%;
+    --primary-foreground: 40 33% 97%;
 
-    --secondary: 210 40% 98%;
-    --secondary-foreground: 222.2 84% 4.9%;
+    --secondary: 220 12% 93%;
+    --secondary-foreground: 218 13% 20%;
 
-    --muted: 210 40% 98%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    --muted: 220 13% 94%;
+    --muted-foreground: 220 8% 44%;
 
-    --accent: 210 40% 98%;
-    --accent-foreground: 222.2 84% 4.9%;
+    --accent: 43 62% 45%;
+    --accent-foreground: 218 14% 14%;
 
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
+    --destructive: 0 65% 45%;
+    --destructive-foreground: 0 0% 100%;
 
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 222.2 84% 4.9%;
+    --border: 220 12% 87%;
+    --input: 220 12% 87%;
+    --ring: 43 62% 45%;
 
-    --radius: 0.5rem;
+    --radius: 0.75rem;
 
-    --sidebar-background: 0 0% 98%;
+    /* Marca */
+    --rv-gold: 43 62% 45%;
+    --rv-gold-soft: 44 60% 92%;
+    --rv-ink: 218 14% 17%;
+    --rv-stage: 220 10% 12%;
 
-    --sidebar-foreground: 222.2 84% 4.9%;
-
-    --sidebar-primary: 222.2 84% 4.9%;
-
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 218 13% 17%;
+    --sidebar-primary: 218 14% 17%;
     --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 220 13% 95%;
+    --sidebar-accent-foreground: 218 13% 17%;
+    --sidebar-border: 220 12% 88%;
+    --sidebar-ring: 43 62% 45%;
 
-    --sidebar-accent: 210 40% 98%;
-
-    --sidebar-accent-foreground: 222.2 84% 4.9%;
-
-    --sidebar-border: 214.3 31.8% 91.4%;
-
-    --sidebar-ring: 222.2 84% 4.9%;
-
-    --chart-1: 34 100% 44%;
-    --chart-2: 189 100% 38%;
-    --chart-3: 209 100% 32%;
-    --chart-4: 42 100% 50%;
-    --chart-5: 33 100% 50%;
+    --chart-1: 43 62% 45%;
+    --chart-2: 218 14% 30%;
+    --chart-3: 200 25% 45%;
+    --chart-4: 30 55% 55%;
+    --chart-5: 160 25% 40%;
   }
 
   .dark {
-    /* Change the colors to match the design system consistent with the dark mode */
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
+    --background: 220 10% 10%;
+    --foreground: 40 20% 95%;
+    --card: 220 10% 13%;
+    --card-foreground: 40 20% 95%;
+    --popover: 220 10% 13%;
+    --popover-foreground: 40 20% 95%;
+    --primary: 40 25% 95%;
+    --primary-foreground: 220 10% 12%;
+    --secondary: 220 9% 18%;
+    --secondary-foreground: 40 20% 95%;
+    --muted: 220 9% 18%;
+    --muted-foreground: 220 8% 62%;
+    --accent: 43 62% 52%;
+    --accent-foreground: 220 10% 12%;
+    --destructive: 0 62% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 220 9% 22%;
+    --input: 220 9% 22%;
+    --ring: 43 62% 52%;
+  }
 
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
+  * {
+    @apply border-border;
+  }
 
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
 
-    --primary: 210 40% 98%;
-    --primary-foreground: 222.2 84% 4.9%;
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
 
-    --secondary: 222.2 84% 4.9%;
-    --secondary-foreground: 210 40% 98%;
-
-    --muted: 222.2 84% 4.9%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-
-    --accent: 222.2 84% 4.9%;
-    --accent-foreground: 210 40% 98%;
-
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-
-    --border: 222.2 84% 4.9%;
-    --input: 222.2 84% 4.9%;
-    --ring: 214.3 31.8% 91.4%;
-    --sidebar-background: 222.2 84% 4.9%;
-    --sidebar-foreground: 210 40% 98%;
-    --sidebar-primary: 222.2 84% 4.9%;
-    --sidebar-primary-foreground: 0 0% 100%;
-    --sidebar-accent: 222.2 84% 4.9%;
-    --sidebar-accent-foreground: 210 40% 98%;
-    --sidebar-border: 222.2 84% 4.9%;
-    --sidebar-ring: 222.2 84% 4.9%;
-
-    --chart-1: 270 100% 44%;
-    --chart-2: 164 100% 38%;
-    --chart-3: 43 100% 32%;
-    --chart-4: 340 100% 50%;
-    --chart-5: 10 100% 50%;
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply font-display tracking-tight;
   }
 
   /* NEVER REMOVE THIS */
@@ -115,8 +111,54 @@
   }
 }
 
+@layer components {
+  .rv-gold-line {
+    background-image: linear-gradient(90deg, hsl(var(--rv-gold)), hsl(var(--rv-gold) / 0));
+  }
+
+  .rv-stage {
+    background-color: hsl(var(--rv-stage));
+  }
+
+  .rv-card {
+    @apply rounded-xl border bg-card shadow-subtle;
+  }
+
+  .rv-label {
+    @apply text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground;
+  }
+
+  .rv-checker {
+    background-image:
+      linear-gradient(45deg, hsl(0 0% 88%) 25%, transparent 25%),
+      linear-gradient(-45deg, hsl(0 0% 88%) 25%, transparent 25%),
+      linear-gradient(45deg, transparent 75%, hsl(0 0% 88%) 75%),
+      linear-gradient(-45deg, transparent 75%, hsl(0 0% 88%) 75%);
+    background-size: 16px 16px;
+    background-position:
+      0 0,
+      0 8px,
+      8px -8px,
+      -8px 0;
+  }
+
+  .rv-scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(220 9% 70%) transparent;
+  }
+
+  .rv-scroll-thin::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .rv-scroll-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(220 9% 78%);
+    border-radius: 999px;
+  }
+}
+
 @layer utilities {
-  /* KEEP ALL THE ANIMATIONS CLASSES THAT ARE USED BELOW */
   @keyframes accordion-down {
     from {
       height: 0;
@@ -144,15 +186,6 @@
     }
   }
 
-  @keyframes fade-out {
-    from {
-      opacity: 1;
-    }
-    to {
-      opacity: 0;
-    }
-  }
-
   @keyframes fade-in-up {
     from {
       transform: translateY(10px);
@@ -161,39 +194,6 @@
     to {
       transform: translateY(0);
       opacity: 1;
-    }
-  }
-
-  @keyframes fade-in-down {
-    from {
-      transform: translateY(-10px);
-      opacity: 0;
-    }
-    to {
-      transform: translateY(0);
-      opacity: 1;
-    }
-  }
-
-  @keyframes fade-out-up {
-    from {
-      transform: translateY(0);
-      opacity: 1;
-    }
-    to {
-      transform: translateY(-10px);
-      opacity: 0;
-    }
-  }
-
-  @keyframes fade-out-down {
-    from {
-      transform: translateY(0);
-      opacity: 1;
-    }
-    to {
-      transform: translateY(10px);
-      opacity: 0;
     }
   }
 
@@ -208,35 +208,13 @@
     }
   }
 
-  @keyframes slide-down {
-    from {
-      transform: translateY(-10px);
-      opacity: 0;
-    }
-    to {
-      transform: translateY(0);
-      opacity: 1;
-    }
-  }
-
-  @keyframes float {
+  @keyframes pulse-rec {
     0%,
     100% {
-      transform: translateY(0);
+      opacity: 1;
     }
     50% {
-      transform: translateY(-10px);
-    }
-  }
-
-  @keyframes spotlight {
-    from {
-      opacity: 0;
-      transform: translate(-72%, -62%) scale(0.5);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, -40%) scale(1);
+      opacity: 0.35;
     }
   }
 
@@ -249,42 +227,18 @@
   }
 
   .animate-fade-in {
-    animation: fade-in 0.5s ease-out;
-  }
-
-  .animate-fade-out {
-    animation: fade-out 0.5s ease-out;
+    animation: fade-in 0.4s ease-out;
   }
 
   .animate-fade-in-up {
-    animation: fade-in-up 0.6s ease-out;
-  }
-
-  .animate-fade-in-down {
-    animation: fade-in-down 0.6s ease-out;
-  }
-
-  .animate-fade-out-up {
-    animation: fade-out-up 0.6s ease-out;
-  }
-
-  .animate-fade-out-down {
-    animation: fade-out-down 0.6s ease-out;
+    animation: fade-in-up 0.5s ease-out;
   }
 
   .animate-slide-up {
-    animation: slide-up 0.6s ease-out;
+    animation: slide-up 0.4s ease-out;
   }
 
-  .animate-slide-down {
-    animation: slide-down 0.6s ease-out;
-  }
-
-  .animate-float {
-    animation: float 6s ease-in-out infinite;
-  }
-
-  .animate-spotlight {
-    animation: spotlight 2s ease forwards;
+  .animate-pulse-rec {
+    animation: pulse-rec 1.4s ease-in-out infinite;
   }
 }

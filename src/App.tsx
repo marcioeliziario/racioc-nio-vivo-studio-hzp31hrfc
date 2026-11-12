@@ -1,27 +1,54 @@
-/* Main App Component - Handles routing (using react-router-dom), query client and other providers - use this file to add all routes */
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
-import Index from './pages/Index'
+import { AuthProvider, useStudioAuth } from '@/context/StudioAuth'
+import AppShell from '@/components/studio/AppShell'
+import Login from './pages/Login'
+import Biblioteca from './pages/Biblioteca'
+import Estudio from './pages/Estudio'
+import Configuracoes from './pages/Configuracoes'
 import NotFound from './pages/NotFound'
-import Layout from './components/Layout'
 
-// ONLY IMPORT AND RENDER WORKING PAGES, NEVER ADD PLACEHOLDER COMPONENTS OR PAGES IN THIS FILE
-// AVOID REMOVING ANY CONTEXT PROVIDERS FROM THIS FILE (e.g. TooltipProvider, Toaster, Sonner)
+const RequireAuth = ({ children }: { children: React.ReactNode }) => {
+  const { user, isLoading } = useStudioAuth()
+  if (isLoading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-background">
+        <div className="flex items-center gap-3 text-sm text-muted-foreground">
+          <span className="h-2 w-2 animate-pulse-rec rounded-full bg-brand-gold" />
+          Carregando o estúdio…
+        </div>
+      </div>
+    )
+  }
+  if (!user) return <Navigate to="/entrar" replace />
+  return <>{children}</>
+}
 
 const App = () => (
   <BrowserRouter>
     <TooltipProvider>
       <Toaster />
       <Sonner />
-      <Routes>
-        <Route element={<Layout />}>
-          <Route path="/" element={<Index />} />
-          {/* ADD ALL CUSTOM ROUTES MUST BE ADDED HERE */}
-        </Route>
-        <Route path="*" element={<NotFound />} />
-      </Routes>
+      <AuthProvider>
+        <Routes>
+          <Route path="/entrar" element={<Login />} />
+          <Route
+            element={
+              <RequireAuth>
+                <AppShell />
+              </RequireAuth>
+            }
+          >
+            <Route path="/" element={<Navigate to="/biblioteca" replace />} />
+            <Route path="/biblioteca" element={<Biblioteca />} />
+            <Route path="/estudio/:projectId" element={<Estudio />} />
+            <Route path="/configuracoes" element={<Configuracoes />} />
+          </Route>
+          <Route path="*" element={<NotFound />} />
+        </Routes>
+      </AuthProvider>
     </TooltipProvider>
   </BrowserRouter>
 )

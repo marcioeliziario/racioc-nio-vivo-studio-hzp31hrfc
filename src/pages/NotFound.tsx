@@ -1,22 +1,28 @@
-/* 404 Page - Displays when a user attempts to access a non-existent route - translate to the language of the user */
-import { useLocation } from 'react-router-dom'
 import { useEffect } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 
 const NotFound = () => {
   const location = useLocation()
 
   useEffect(() => {
-    console.error('404 Error: User attempted to access non-existent route:', location.pathname)
+    console.error('404: rota inexistente', location.pathname)
   }, [location.pathname])
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gray-100">
+    <div className="flex min-h-screen items-center justify-center bg-background px-5">
       <div className="text-center">
-        <h1 className="text-4xl font-bold mb-4">404</h1>
-        <p className="text-xl text-gray-600 mb-4">Oops! Page not found</p>
-        <a href="/" className="text-blue-500 hover:text-blue-700 underline">
-          Return to Home
-        </a>
+        <p className="rv-label">Raciocínio Vivo Studio</p>
+        <h1 className="mt-3 font-display text-4xl font-semibold">Página não encontrada</h1>
+        <p className="mt-2 text-sm text-muted-foreground">
+          O endereço <span className="font-mono text-xs">{location.pathname}</span> não existe no
+          estúdio.
+        </p>
+        <Link
+          to="/biblioteca"
+          className="mt-6 inline-flex h-10 items-center rounded-md bg-primary px-5 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+        >
+          Voltar para a biblioteca
+        </Link>
       </div>
     </div>
   )

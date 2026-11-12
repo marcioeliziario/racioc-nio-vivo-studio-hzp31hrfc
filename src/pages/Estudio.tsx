@@ -1,0 +1,1137 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate, useParams } from 'react-router-dom'
+import {
+  ArrowLeft,
+  Camera,
+  CircleDot,
+  Download,
+  Eraser,
+  FileUp,
+  Highlighter,
+  Loader2,
+  Mic,
+  MonitorUp,
+  PenLine,
+  Pause,
+  Play,
+  Save,
+  Square,
+  Trash2,
+  Undo2,
+  Volume2,
+} from 'lucide-react'
+import { toast } from 'sonner'
+import { Button } from '@/components/ui/button'
+import { Label } from '@/components/ui/label'
+import { Input } from '@/components/ui/input'
+import { Slider } from '@/components/ui/slider'
+import { Switch } from '@/components/ui/switch'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import StageFrame from '@/components/studio/StageFrame'
+import Teleprompter from '@/components/studio/Teleprompter'
+import { useMediaDevices } from '@/hooks/useMediaDevices'
+import { useStudioRecorder } from '@/hooks/useStudioRecorder'
+import { useAnnotations, ANNOTATION_COLORS, drawStrokes } from '@/lib/studio/annotations'
+import { importFile } from '@/lib/studio/importMedia'
+import {
+  deleteTake,
+  downloadBlob,
+  listTakes,
+  saveTake,
+  takeFilename,
+} from '@/lib/studio/localTakes'
+import {
+  mergeConfig,
+  projectThumbUrl,
+  settingsLogoUrl,
+  slideImageUrl,
+  studioService,
+} from '@/services/studio'
+import { formatBytes, formatDuration, defaultPrompt, pickMimeType } from '@/lib/studio/presets'
+import type {
+  AspectKey,
+  FrameConfig,
+  RecordingResult,
+  StudioProject,
+  StudioSettings,
+  StudioSlide,
+} from '@/types/studio'
+import { describeAuthError } from '@/lib/studio/authErrors'
+import type { StoredTakeMeta } from '@/lib/studio/localTakes'
+
+const Estudio = () => {
+  const { projectId = '' } = useParams()
+  const navigate = useNavigate()
+
+  const [project, setProject] = useState<StudioProject | null>(null)
+  const [slides, setSlides] = useState<StudioSlide[]>([])
+  const [settings, setSettings] = useState<StudioSettings | null>(null)
+  const [config, setConfig] = useState(() => mergeConfig(null))
+  const [promptText, setPromptText] = useState('')
+  const [promptFontSize, setPromptFontSize] = useState(defaultPrompt.fontSize)
+  const [promptSpeed, setPromptSpeed] = useState(defaultPrompt.speed)
+  const [promptMirrored, setPromptMirrored] = useState(false)
+  const [slideIndex, setSlideIndex] = useState(0)
+  const [takes, setTakes] = useState<StoredTakeMeta[]>([])
+  const [importing, setImporting] = useState(false)
+  const [importStatus, setImportStatus] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const [countdown, setCountdown] = useState<number | null>(null)
+  const [results, setResults] = useState<RecordingResult[]>([])
+  const [useScreen, setUseScreen] = useState(false)
+  const [images, setImages] = useState<Record<string, HTMLImageElement>>({})
+  const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null)
+
+  const canvasRefs = useRef<Partial<Record<AspectKey, HTMLCanvasElement | null>>>({})
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const saveTimer = useRef<number | null>(null)
+
+  const media = useMediaDevices()
+  const annotations = useAnnotations(0)
+
+  const recorder = useStudioRecorder({
+    canvases: canvasRefs.current,
+    fps: config.fps,
+    onError: (message) => toast.error(message),
+  })
+
+  const activeAspect = config.activeAspect
+  const frame: FrameConfig = config.frames[activeAspect]
+  const activeSlide = slides[slideIndex] ?? null
+  const brandName = settings?.brand_name || 'Raciocínio Vivo'
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    try {
+      const [proj, list, cfg] = await Promise.all([
+        studioService.getProject(projectId),
+        studioService.listSlides(projectId),
+        studioService.getSettings(),
+      ])
+      setProject(proj)
+      setSlides(list)
+      setSettings(cfg)
+      setConfig(mergeConfig(proj.config))
+      setPromptText(proj.prompt_text || '')
+      const prefs = (
+        proj.config as { prompt?: { fontSize?: number; speed?: number; mirrored?: boolean } }
+      )?.prompt
+      if (prefs?.fontSize) setPromptFontSize(prefs.fontSize)
+      else if (cfg?.prompt_font_size) setPromptFontSize(cfg.prompt_font_size)
+      if (prefs?.speed) setPromptSpeed(prefs.speed)
+      else if (cfg?.prompt_speed) setPromptSpeed(cfg.prompt_speed)
+      if (prefs?.mirrored) setPromptMirrored(true)
+      setTakes(await listTakes(projectId))
+      studioService.touchProject(projectId).catch(() => undefined)
+    } catch (error) {
+      toast.error(describeAuthError(error))
+      navigate('/biblioteca')
+    } finally {
+      setLoading(false)
+    }
+  }, [navigate, projectId])
+
+  useEffect(() => {
+    load()
+  }, [load])
+
+  // Pré-carrega as imagens dos slides para desenhar no canvas
+  useEffect(() => {
+    const next: Record<string, HTMLImageElement> = {}
+    slides.forEach((slide) => {
+      const url = slideImageUrl(slide)
+      if (!url) return
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.src = url
+      next[slide.id] = img
+    })
+    setImages(next)
+  }, [slides])
+
+  useEffect(() => {
+    if (!settings?.logo) {
+      setLogoImg(null)
+      return
+    }
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.src = settingsLogoUrl(settings)
+    img.onload = () => setLogoImg(img)
+  }, [settings])
+
+  useEffect(() => {
+    if (!settings?.logo) return
+  }, [settings])
+
+  const persist = useCallback(
+    (patch: Record<string, unknown>) => {
+      if (!project) return
+      if (saveTimer.current) window.clearTimeout(saveTimer.current)
+      saveTimer.current = window.setTimeout(() => {
+        studioService.updateProject(project.id, patch).catch(() => undefined)
+      }, 800)
+    },
+    [project],
+  )
+
+  const updateConfig = (next: typeof config) => {
+    setConfig(next)
+    persist({ config: next })
+  }
+
+  const patchFrame = (patch: Partial<FrameConfig>) => {
+    updateConfig({
+      ...config,
+      frames: { ...config.frames, [activeAspect]: { ...frame, ...patch } },
+    })
+  }
+
+  const sources = useMemo(
+    () => ({
+      camera: media.cameraVideoRef.current,
+      screen: media.screenVideoRef.current,
+      slideImage: activeSlide ? (images[activeSlide.id] ?? null) : null,
+      slide:
+        useScreen && media.status.screen === 'granted'
+          ? ({ ...activeSlide, kind: 'tela' } as StudioSlide)
+          : activeSlide,
+    }),
+    [
+      activeSlide,
+      images,
+      media.cameraVideoRef,
+      media.screenVideoRef,
+      media.status.screen,
+      useScreen,
+    ],
+  )
+
+  const handleImport = async (files: FileList | null) => {
+    if (!files?.length) return
+    setImporting(true)
+    try {
+      let position = slides.length
+      for (const file of Array.from(files)) {
+        setImportStatus(`Importando ${file.name}…`)
+        const imported = await importFile(file, setImportStatus)
+        for (const item of imported) {
+          const created = await studioService.createSlide({
+            projectId,
+            title: item.title,
+            blob: item.blob,
+            kind: item.kind,
+            position,
+          })
+          position += 1
+          setSlides((prev) => [...prev, created])
+        }
+      }
+      toast.success('Apresentação importada.')
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Falha ao importar o arquivo.')
+    } finally {
+      setImporting(false)
+      setImportStatus('')
+      if (fileInputRef.current) fileInputRef.current.value = ''
+    }
+  }
+
+  const removeSlide = async (slide: StudioSlide) => {
+    try {
+      await studioService.deleteSlide(slide.id)
+      setSlides((prev) => prev.filter((s) => s.id !== slide.id))
+      setSlideIndex((prev) => Math.max(0, Math.min(prev, slides.length - 2)))
+      annotations.setStrokes((prev) => prev.filter((s) => s.slideIndex !== slides.indexOf(slide)))
+      toast.success('Slide removido.')
+    } catch (error) {
+      toast.error(describeAuthError(error))
+    }
+  }
+
+  const startRecording = async () => {
+    if (!media.cameraStreamRef.current) {
+      const stream = await media.requestCamera({ video: true, audio: true })
+      if (!stream) {
+        toast.error('Autorize o acesso à câmera e ao microfone para gravar.')
+        return
+      }
+      // dá um frame para o vídeo começar a produzir imagem
+      await new Promise((resolve) => setTimeout(resolve, 400))
+    }
+    setResults([])
+    if (config.countdown > 0) {
+      setCountdown(config.countdown)
+    } else {
+      beginRecording()
+    }
+  }
+
+  const beginRecording = () => {
+    setCountdown(null)
+    const audio = media.buildRecordingAudioTrack()
+    if (!audio) toast.warning('Gravando sem áudio: nenhum microfone ativo.')
+    const started = recorder.start(['16:9', '9:16'], audio)
+    if (!started) toast.error('Não foi possível iniciar o MediaRecorder neste navegador.')
+  }
+
+  useEffect(() => {
+    if (countdown === null) return
+    if (countdown === 0) {
+      beginRecording()
+      return
+    }
+    const timer = window.setTimeout(
+      () => setCountdown((value) => (value === null ? null : value - 1)),
+      1000,
+    )
+    return () => window.clearTimeout(timer)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [countdown])
+
+  const captureThumbnail = async () => {
+    const canvas = canvasRefs.current['16:9']
+    if (!canvas) return null
+    return new Promise<Blob | null>((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.8)
+    })
+  }
+
+  const finishRecording = async () => {
+    setBusy(true)
+    try {
+      const recorded = await recorder.stop()
+      if (!recorded.length) {
+        toast.error('Nenhum dado de vídeo foi produzido.')
+        return
+      }
+      const saved: RecordingResult[] = []
+      for (const result of recorded) {
+        const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
+        const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
+          .toString(36)
+          .slice(2, 7)}`
+        await saveTake({
+          id,
+          projectId,
+          aspect: result.aspect,
+          filename,
+          mimeType: result.mimeType,
+          bytes: result.bytes,
+          durationMs: result.durationMs,
+          createdAt: Date.now(),
+          blob: result.blob,
+        })
+        await studioService
+          .createTake?.({
+            projectId,
+            aspect: result.aspect,
+            filename,
+            mimeType: result.mimeType,
+            bytes: result.bytes,
+            durationMs: result.durationMs,
+          })
+          .catch(() => undefined)
+        saved.push({ ...result, filename })
+      }
+      setResults(saved)
+      setTakes(await listTakes(projectId))
+      const thumb = await captureThumbnail()
+      if (thumb && project) {
+        const form = new FormData()
+        form.append('thumbnail', thumb, 'capa.jpg')
+        form.append('status', 'gravado')
+        const updated = await studioService.updateProject(
+          project.id,
+          form as unknown as Record<string, unknown>,
+        )
+        setProject(updated)
+      } else if (project) {
+        await studioService.updateProject(project.id, { status: 'gravado' })
+      }
+      toast.success('Gravação concluída. Baixe os arquivos abaixo.')
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Falha ao finalizar a gravação.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const downloadAll = () => {
+    results.forEach((result, index) => {
+      window.setTimeout(() => downloadBlob(result.blob, result.filename), index * 400)
+    })
+  }
+
+  const removeTake = async (take: StoredTakeMeta) => {
+    await deleteTake(take.id)
+    setTakes((prev) => prev.filter((t) => t.id !== take.id))
+    toast.success('Tomada removida do navegador.')
+  }
+
+  const annotationPointer = (event: React.PointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - rect.top) / rect.height)),
+      pressure: event.pressure > 0 ? event.pressure : 0.5,
+    }
+  }
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[60vh] items-center justify-center">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin text-brand-gold" /> Abrindo o estúdio…
+        </div>
+      </div>
+    )
+  }
+
+  const recording = recorder.status === 'recording' || recorder.status === 'paused'
+
+  return (
+    <div className="mx-auto w-full max-w-[1600px] px-4 py-5">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept="application/pdf,image/png,image/jpeg,image/webp"
+        multiple
+        className="hidden"
+        onChange={(e) => handleImport(e.target.files)}
+      />
+      {/* vídeos ocultos que alimentam o canvas */}
+      <video ref={media.cameraVideoRef} className="hidden" playsInline muted />
+      <video ref={media.screenVideoRef} className="hidden" playsInline muted />
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => navigate('/biblioteca')}
+            aria-label="Voltar"
+          >
+            <ArrowLeft className="h-4 w-4" />
+          </Button>
+          <div>
+            <Input
+              value={project?.title || ''}
+              onChange={(e) => {
+                const title = e.target.value
+                setProject((prev) => (prev ? { ...prev, title } : prev))
+                persist({ title })
+              }}
+              className="h-8 w-full max-w-md border-transparent bg-transparent px-1 font-display text-lg font-semibold hover:border-input focus-visible:border-input"
+            />
+            <p className="px-1 text-[11px] text-muted-foreground">
+              {slides.length} slide(s) ·{' '}
+              {activeSlide ? `slide ${slideIndex + 1}` : 'sem apresentação'}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <span
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+              media.status.camera === 'granted'
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-secondary text-muted-foreground'
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5" />
+            {media.status.camera === 'granted' ? 'Câmera ativa' : 'Câmera desligada'}
+          </span>
+          <span
+            className={`flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
+              media.status.microphone === 'granted'
+                ? 'bg-emerald-50 text-emerald-700'
+                : 'bg-secondary text-muted-foreground'
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            {media.status.microphone === 'granted' ? 'Microfone ativo' : 'Microfone desligado'}
+          </span>
+          <Select
+            value={activeAspect}
+            onValueChange={(value) => updateConfig({ ...config, activeAspect: value as AspectKey })}
+          >
+            <SelectTrigger className="h-8 w-[132px] text-xs">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="16:9">Horizontal 16:9</SelectItem>
+              <SelectItem value="9:16">Vertical 9:16</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-2"
+            onClick={() => setUseScreen((v) => !v)}
+          >
+            <MonitorUp className="h-4 w-4" />
+            {useScreen ? 'Tela na aula' : 'Compartilhar tela'}
+          </Button>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="space-y-3">
+          {/* Barra de mídia e gravação */}
+          <div className="rv-card flex flex-wrap items-center gap-2 p-3">
+            {media.status.camera !== 'granted' ? (
+              <Button
+                size="sm"
+                className="gap-2"
+                onClick={() => media.requestCamera({ video: true, audio: true })}
+              >
+                <Camera className="h-4 w-4" /> Permitir câmera e microfone
+              </Button>
+            ) : (
+              <Button size="sm" variant="outline" className="gap-2" onClick={() => media.stopAll()}>
+                <Camera className="h-4 w-4" /> Desligar câmera
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-2"
+              onClick={async () => {
+                if (media.status.screen === 'granted') {
+                  media.stopScreen()
+                  setUseScreen(false)
+                } else {
+                  const stream = await media.requestScreen()
+                  if (stream) setUseScreen(true)
+                }
+              }}
+            >
+              <MonitorUp className="h-4 w-4" />
+              {media.status.screen === 'granted' ? 'Parar tela' : 'Compartilhar tela'}
+            </Button>
+
+            <div className="mx-1 h-6 w-px bg-border" />
+
+            {!recording ? (
+              <Button
+                size="sm"
+                className="gap-2 bg-[#B8892F] text-white hover:bg-[#a67a27]"
+                onClick={startRecording}
+                disabled={busy}
+              >
+                <CircleDot className="h-4 w-4" /> Gravar
+              </Button>
+            ) : (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="gap-2"
+                  onClick={() =>
+                    recorder.status === 'paused' ? recorder.resume() : recorder.pause()
+                  }
+                >
+                  {recorder.status === 'paused' ? (
+                    <Play className="h-4 w-4" />
+                  ) : (
+                    <Pause className="h-4 w-4" />
+                  )}
+                  {recorder.status === 'paused' ? 'Retomar' : 'Pausar'}
+                </Button>
+                <Button
+                  size="sm"
+                  className="gap-2 bg-[#8E2F2F] text-white hover:bg-[#7c2828]"
+                  onClick={finishRecording}
+                  disabled={busy}
+                >
+                  <Square className="h-4 w-4" /> Parar
+                </Button>
+              </>
+            )}
+
+            <div className="flex items-center gap-2 text-xs">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  recorder.status === 'recording'
+                    ? 'animate-pulse-rec bg-red-500'
+                    : recorder.status === 'paused'
+                      ? 'bg-amber-500'
+                      : 'bg-muted-foreground/40'
+                }`}
+              />
+              <span className="font-mono tabular-nums text-foreground">
+                {formatDuration(recorder.elapsed)}
+              </span>
+              <span className="text-muted-foreground">
+                {recorder.status === 'recording'
+                  ? 'gravando 16:9 + 9:16'
+                  : recorder.status === 'paused'
+                    ? 'pausado'
+                    : recorder.status === 'processing'
+                      ? 'finalizando…'
+                      : 'pronto para gravar'}
+              </span>
+            </div>
+
+            {media.status.microphone === 'granted' ? (
+              <div className="ml-auto flex items-center gap-2">
+                <Volume2 className="h-3.5 w-3.5 text-muted-foreground" />
+                <div className="h-1.5 w-24 overflow-hidden rounded-full bg-secondary">
+                  <div
+                    className="h-full rounded-full bg-brand-gold transition-all"
+                    style={{ width: `${media.status.audioLevel}%` }}
+                  />
+                </div>
+              </div>
+            ) : null}
+          </div>
+
+          {countdown !== null ? (
+            <div className="rounded-lg border border-brand-gold/50 bg-brand-gold/10 px-4 py-2 text-sm font-medium text-foreground">
+              Gravando em {countdown}…
+            </div>
+          ) : null}
+          {media.status.error ? (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-2 text-xs text-destructive">
+              {media.status.error}
+            </div>
+          ) : null}
+
+          {/* Palco duplo */}
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
+            <StageFrame
+              aspect="16:9"
+              frame={config.frames['16:9']}
+              quality={config.quality}
+              sources={sources}
+              active={activeAspect === '16:9'}
+              onActivate={() => updateConfig({ ...config, activeAspect: '16:9' })}
+              onFrameChange={(patch) =>
+                updateConfig({
+                  ...config,
+                  frames: { ...config.frames, '16:9': { ...config.frames['16:9'], ...patch } },
+                })
+              }
+              strokes={annotations.strokes}
+              slideIndex={slideIndex}
+              annotationTool={annotations.tool}
+              showAnnotations={config.showAnnotationsInRecording}
+              promptText={promptText}
+              promptFontSize={promptFontSize}
+              promptMirrored={promptMirrored}
+              showPrompt={config.frames['16:9'].prompt.visible}
+              showWatermark={config.showWatermark}
+              brandName={brandName}
+              dragEnabled={!annotations.tool}
+              canvasRef={(node) => {
+                canvasRefs.current['16:9'] = node
+              }}
+              onAnnotateStart={annotations.begin}
+              onAnnotateMove={annotations.extend}
+              onAnnotateEnd={annotations.end}
+            />
+            <StageFrame
+              aspect="9:16"
+              frame={config.frames['9:16']}
+              quality={config.quality}
+              sources={sources}
+              active={activeAspect === '9:16'}
+              onActivate={() => updateConfig({ ...config, activeAspect: '9:16' })}
+              onFrameChange={(patch) =>
+                updateConfig({
+                  ...config,
+                  frames: { ...config.frames, '9:16': { ...config.frames['9:16'], ...patch } },
+                })
+              }
+              strokes={annotations.strokes}
+              slideIndex={slideIndex}
+              annotationTool={annotations.tool}
+              showAnnotations={config.showAnnotationsInRecording}
+              promptText={promptText}
+              promptFontSize={promptFontSize}
+              promptMirrored={promptMirrored}
+              showPrompt={config.frames['9:16'].prompt.visible}
+              showWatermark={config.showWatermark}
+              brandName={brandName}
+              dragEnabled={!annotations.tool}
+              canvasRef={(node) => {
+                canvasRefs.current['9:16'] = node
+              }}
+              onAnnotateStart={annotations.begin}
+              onAnnotateMove={annotations.extend}
+              onAnnotateEnd={annotations.end}
+            />
+          </div>
+
+          {/* Anotações */}
+          <div className="rv-card flex flex-wrap items-center gap-2 p-2.5">
+            <span className="rv-label ml-1 mr-1">Anotações</span>
+            {[
+              { key: 'caneta' as const, icon: PenLine, label: 'Caneta' },
+              { key: 'marca-texto' as const, icon: Highlighter, label: 'Marca-texto' },
+              { key: 'borracha' as const, icon: Eraser, label: 'Borracha' },
+            ].map((item) => (
+              <Button
+                key={item.key}
+                size="sm"
+                variant={annotations.tool === item.key ? 'default' : 'outline'}
+                className="gap-1.5"
+                onClick={() => annotations.setTool(annotations.tool === item.key ? null : item.key)}
+              >
+                <item.icon className="h-3.5 w-3.5" /> {item.label}
+              </Button>
+            ))}
+            <div className="mx-1 h-6 w-px bg-border" />
+            {ANNOTATION_COLORS.map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => annotations.setColor(color)}
+                className="h-6 w-6 rounded-full border-2"
+                style={{
+                  backgroundColor: color,
+                  borderColor: annotations.color === color ? '#22262B' : 'transparent',
+                }}
+                aria-label={`Cor ${color}`}
+              />
+            ))}
+            <div className="mx-1 h-6 w-px bg-border" />
+            <Button size="sm" variant="ghost" className="gap-1.5" onClick={annotations.undo}>
+              <Undo2 className="h-3.5 w-3.5" /> Desfazer
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-muted-foreground"
+              onClick={annotations.clearSlide}
+            >
+              Limpar slide
+            </Button>
+            <div className="ml-auto flex items-center gap-2 pr-1">
+              <span className="text-[11px] text-muted-foreground">Gravar anotações</span>
+              <Switch
+                checked={config.showAnnotationsInRecording}
+                onCheckedChange={(v) => updateConfig({ ...config, showAnnotationsInRecording: v })}
+              />
+            </div>
+          </div>
+
+          {/* Resultados */}
+          {results.length ? (
+            <div className="rv-card p-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-display text-sm font-semibold">Gravação pronta</h2>
+                <Button size="sm" className="gap-2" onClick={downloadAll}>
+                  <Download className="h-4 w-4" /> Baixar os dois arquivos
+                </Button>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {results.map((result) => (
+                  <div key={result.aspect} className="rounded-lg border bg-secondary/40 p-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold">{result.aspect}</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {formatDuration(result.durationMs)} · {formatBytes(result.bytes)}
+                      </span>
+                    </div>
+                    <p className="mt-1 truncate text-[11px] text-muted-foreground">
+                      {result.filename}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-2 w-full gap-1.5"
+                      onClick={() => downloadBlob(result.blob, result.filename)}
+                    >
+                      <Download className="h-3.5 w-3.5" /> Baixar{' '}
+                      {result.mimeType.includes('mp4') ? 'MP4' : 'WebM'}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Os arquivos também ficaram guardados neste navegador (abaixo) — nenhum vídeo foi
+                enviado ao servidor.
+              </p>
+            </div>
+          ) : null}
+
+          {/* Tomadas locais */}
+          {takes.length ? (
+            <div className="rv-card p-4">
+              <h2 className="font-display text-sm font-semibold">Tomadas neste navegador</h2>
+              <ul className="mt-2 divide-y">
+                {takes.map((take) => (
+                  <li key={take.id} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <p className="truncate text-xs font-medium">{take.filename}</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        {take.aspect} · {formatDuration(take.durationMs)} ·{' '}
+                        {formatBytes(take.bytes)} ·{' '}
+                        {new Date(take.createdAt).toLocaleString('pt-BR')}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5"
+                        onClick={async () => {
+                          const { getTakeBlob } = await import('@/lib/studio/localTakes')
+                          const blob = await getTakeBlob(take.id)
+                          if (blob) downloadBlob(blob, take.filename)
+                        }}
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-destructive"
+                        onClick={() => removeTake(take)}
+                        aria-label="Excluir tomada"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+
+        {/* Painel lateral */}
+        <aside className="space-y-3">
+          <Teleprompter
+            text={promptText}
+            fontSize={promptFontSize}
+            speed={promptSpeed}
+            mirrored={promptMirrored}
+            onChange={(patch) => {
+              if (patch.text !== undefined) {
+                setPromptText(patch.text)
+                persist({
+                  prompt_text: patch.text,
+                  config: {
+                    ...config,
+                    prompt: {
+                      fontSize: promptFontSize,
+                      speed: promptSpeed,
+                      mirrored: promptMirrored,
+                    },
+                  },
+                })
+              }
+              if (patch.fontSize !== undefined) {
+                setPromptFontSize(patch.fontSize)
+                persist({
+                  config: {
+                    ...config,
+                    prompt: {
+                      fontSize: patch.fontSize,
+                      speed: promptSpeed,
+                      mirrored: promptMirrored,
+                    },
+                  },
+                })
+              }
+              if (patch.speed !== undefined) {
+                setPromptSpeed(patch.speed)
+                persist({
+                  config: {
+                    ...config,
+                    prompt: {
+                      fontSize: promptFontSize,
+                      speed: patch.speed,
+                      mirrored: promptMirrored,
+                    },
+                  },
+                })
+              }
+              if (patch.mirrored !== undefined) {
+                setPromptMirrored(patch.mirrored)
+                persist({
+                  config: {
+                    ...config,
+                    prompt: {
+                      fontSize: promptFontSize,
+                      speed: promptSpeed,
+                      mirrored: patch.mirrored,
+                    },
+                  },
+                })
+              }
+            }}
+          />
+
+          <section className="rv-card overflow-hidden">
+            <Tabs defaultValue="slides">
+              <TabsList className="w-full justify-start rounded-none border-b bg-transparent px-2 pt-1">
+                <TabsTrigger value="slides" className="text-xs">
+                  Slides
+                </TabsTrigger>
+                <TabsTrigger value="quadro" className="text-xs">
+                  Quadro
+                </TabsTrigger>
+                <TabsTrigger value="grava" className="text-xs">
+                  Gravação
+                </TabsTrigger>
+              </TabsList>
+
+              <TabsContent value="slides" className="m-0 p-3">
+                <Button
+                  variant="outline"
+                  className="w-full gap-2 border-dashed"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={importing}
+                >
+                  {importing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <FileUp className="h-4 w-4" />
+                  )}
+                  {importing ? importStatus || 'Importando…' : 'Importar PDF ou imagem'}
+                </Button>
+                <div className="mt-3 grid max-h-64 grid-cols-3 gap-2 overflow-y-auto rv-scroll-thin">
+                  {slides.map((slide, index) => (
+                    <button
+                      key={slide.id}
+                      type="button"
+                      onClick={() => {
+                        setSlideIndex(index)
+                        annotations.setActiveSlide(index)
+                      }}
+                      className={`group relative overflow-hidden rounded-md border-2 ${
+                        index === slideIndex
+                          ? 'border-brand-gold'
+                          : 'border-transparent hover:border-border'
+                      }`}
+                    >
+                      <img
+                        src={slideImageUrl(slide)}
+                        alt={slide.title}
+                        className="aspect-video w-full object-cover"
+                      />
+                      <span className="absolute bottom-0 left-0 right-0 bg-black/55 px-1 py-0.5 text-left text-[9px] text-white/90">
+                        {index + 1}
+                      </span>
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          removeSlide(slide)
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') removeSlide(slide)
+                        }}
+                        className="absolute right-1 top-1 hidden rounded bg-black/60 p-1 text-white group-hover:block"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                {!slides.length ? (
+                  <p className="mt-2 text-[11px] leading-relaxed text-muted-foreground">
+                    Importe um PDF (cada página vira um slide) ou imagens JPG/PNG/WebP.
+                  </p>
+                ) : null}
+              </TabsContent>
+
+              <TabsContent value="quadro" className="m-0 space-y-4 p-3">
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Modo de composição</Label>
+                  <Select
+                    value={frame.mode}
+                    onValueChange={(value) => patchFrame({ mode: value as FrameConfig['mode'] })}
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="apresentacao">Apresentação + câmera</SelectItem>
+                      <SelectItem value="camada_cheia">Câmera em tela cheia</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px]">Câmera visível</Label>
+                  <Switch
+                    checked={frame.camera.visible}
+                    onCheckedChange={(v) => patchFrame({ camera: { ...frame.camera, visible: v } })}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px]">Espelhar câmera</Label>
+                  <Switch
+                    checked={frame.camera.mirror}
+                    onCheckedChange={(v) => patchFrame({ camera: { ...frame.camera, mirror: v } })}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px]">Moldura dourada</Label>
+                  <Switch
+                    checked={frame.camera.border}
+                    onCheckedChange={(v) => patchFrame({ camera: { ...frame.camera, border: v } })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Formato da câmera</Label>
+                  <Select
+                    value={frame.camera.shape}
+                    onValueChange={(value) =>
+                      patchFrame({ camera: { ...frame.camera, shape: value as 'rect' | 'circle' } })
+                    }
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="rect">Retângulo</SelectItem>
+                      <SelectItem value="circle">Círculo</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-[11px]">Tamanho da câmera</Label>
+                    <span className="text-[10px] text-muted-foreground">
+                      {Math.round(frame.camera.w * 100)}%
+                    </span>
+                  </div>
+                  <Slider
+                    value={[frame.camera.w * 100]}
+                    min={10}
+                    max={90}
+                    step={1}
+                    onValueChange={(v) =>
+                      patchFrame({
+                        camera: {
+                          ...frame.camera,
+                          w: v[0] / 100,
+                          h: (v[0] / 100) * (frame.camera.h / frame.camera.w),
+                        },
+                      })
+                    }
+                  />
+                </div>
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-[11px]">Zoom do slide</Label>
+                    <span className="text-[10px] text-muted-foreground">
+                      {frame.slide.zoom.toFixed(2)}×
+                    </span>
+                  </div>
+                  <Slider
+                    value={[frame.slide.zoom * 100]}
+                    min={80}
+                    max={200}
+                    step={5}
+                    onValueChange={(v) =>
+                      patchFrame({ slide: { ...frame.slide, zoom: v[0] / 100 } })
+                    }
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px]">Teleprompter na gravação</Label>
+                  <Switch
+                    checked={frame.prompt.visible}
+                    onCheckedChange={(v) => patchFrame({ prompt: { ...frame.prompt, visible: v } })}
+                  />
+                </div>
+                <p className="rounded-md bg-secondary/60 p-2 text-[10px] leading-relaxed text-muted-foreground">
+                  Arraste a câmera na prévia para reposicionar; puxe o canto para redimensionar. Os
+                  ajustes valem só para o formato {activeAspect}.
+                </p>
+              </TabsContent>
+
+              <TabsContent value="grava" className="m-0 space-y-4 p-3">
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Qualidade</Label>
+                  <Select
+                    value={config.quality}
+                    onValueChange={(value) =>
+                      updateConfig({ ...config, quality: value as 'fhd' | 'hd' })
+                    }
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="fhd">Full HD (1920 × 1080)</SelectItem>
+                      <SelectItem value="hd">HD (1280 × 720)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-[11px]">Contagem regressiva</Label>
+                  <Select
+                    value={String(config.countdown)}
+                    onValueChange={(value) =>
+                      updateConfig({ ...config, countdown: Number(value) as 0 | 3 | 5 })
+                    }
+                  >
+                    <SelectTrigger className="h-8 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">Sem contagem</SelectItem>
+                      <SelectItem value="3">3 segundos</SelectItem>
+                      <SelectItem value="5">5 segundos</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-[11px]">Marca d'água</Label>
+                  <Switch
+                    checked={config.showWatermark}
+                    onCheckedChange={(v) => updateConfig({ ...config, showWatermark: v })}
+                  />
+                </div>
+                <div className="rounded-md border p-2.5 text-[10px] leading-relaxed text-muted-foreground">
+                  <p className="flex items-center gap-1.5 font-medium text-foreground">
+                    <Save className="h-3 w-3 text-brand-gold" /> Contêiner
+                  </p>
+                  <p className="mt-1">
+                    {pickMimeType().includes('mp4') ? 'MP4 (H.264) disponível' : 'WebM (VP9/VP8)'}{' '}
+                    neste navegador.
+                  </p>
+                  <p className="mt-1">
+                    Ambos os formatos gravam simultaneamente. Máximo recomendado: 30 min por tomada.
+                  </p>
+                </div>
+              </TabsContent>
+            </Tabs>
+          </section>
+
+          {project?.thumbnail ? (
+            <div className="rv-card overflow-hidden">
+              <img
+                src={projectThumbUrl(project)}
+                alt="Capa do projeto"
+                className="aspect-video w-full object-cover"
+              />
+              <p className="px-3 py-2 text-[10px] text-muted-foreground">
+                Capa gerada na última gravação
+              </p>
+            </div>
+          ) : null}
+        </aside>
+      </div>
+    </div>
+  )
+}
+
+export default Estudio
