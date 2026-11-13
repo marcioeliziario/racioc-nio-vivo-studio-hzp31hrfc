@@ -29,11 +29,11 @@ migrate(
     // pendente, dentro da validade e sem mudar o status nem os campos críticos.
     sessions.updateRule =
       "@request.auth.id != '' && (" +
-      "(owner = @request.auth.id) || " +
+      '(owner = @request.auth.id) || ' +
       "(controller = '' && status = 'aguardando' && expires_at > @now " +
       "&& @request.body.controller = @request.auth.id && @request.body.status = 'aguardando' " +
-      "&& @request.body.session_key = session_key && @request.body.pairing_code = pairing_code " +
-      "&& @request.body.expires_at = expires_at && @request.body.owner = owner))"
+      '&& @request.body.session_key = session_key && @request.body.pairing_code = pairing_code ' +
+      '&& @request.body.expires_at = expires_at && @request.body.owner = owner))'
 
     // Sessão só pode ser deletada pelo dono.
     sessions.deleteRule = "@request.auth.id != '' && owner = @request.auth.id"

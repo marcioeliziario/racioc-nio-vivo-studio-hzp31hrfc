@@ -40,7 +40,7 @@ export interface RemoteControllerState {
 
 const phaseOf = (session: RemoteSession | null): RemotePhase => {
   if (!session) return 'off'
-  if (isSessionExpired(session) && session.status === 'aguardando') return 'expirada'
+  if (isSessionExpired(session)) return 'expirada'
   if (session.status === 'aprovada') return 'conectado'
   if (session.status === 'revogada') return 'revogada'
   if (session.status === 'expirada') return 'expirada'

@@ -139,12 +139,15 @@ export const remoteService = {
     return sessions().update<RemoteSession>(sessionId, { status: 'aprovada' })
   },
 
-  /** Mac: rejeita a solicitação (a sessão deixa de valer). */
+  /**
+   * Mac: rejeita a solicitação — encerra a sessão na hora (status e validade).
+   * O controlador é mantido para que a regra de view continue autorizando o
+   * iPad a receber o evento e voltar a bloquear os comandos imediatamente.
+   */
   async rejectSession(sessionId: string): Promise<RemoteSession> {
     return sessions().update<RemoteSession>(sessionId, {
-      controller: '',
-      device_label: '',
       status: 'expirada',
+      expires_at: new Date().toISOString(),
     })
   },
 
