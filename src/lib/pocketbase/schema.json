@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-12T23:50:40.210Z",
+  "generatedAt": "2026-11-13T00:16:50.817Z",
   "collections": [
     {
       "name": "users",
@@ -29,14 +29,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -79,7 +84,12 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["rascunho", "em_gravacao", "gravado", "publicado"]
+          "selectValues": [
+            "rascunho",
+            "em_gravacao",
+            "gravado",
+            "publicado"
+          ]
         },
         {
           "name": "prompt_text",
@@ -110,17 +120,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE INDEX idx_studio_projects_owner ON studio_projects (owner, updated DESC)"]
+      "indexes": [
+        "CREATE INDEX idx_studio_projects_owner ON studio_projects (owner, updated DESC)"
+      ]
     },
     {
       "name": "studio_slides",
@@ -176,21 +193,30 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["imagem", "pdf", "tela"]
+          "selectValues": [
+            "imagem",
+            "pdf",
+            "tela"
+          ]
         },
         {
           "name": "created",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -275,17 +301,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE UNIQUE INDEX idx_studio_settings_owner ON studio_settings (owner)"]
+      "indexes": [
+        "CREATE UNIQUE INDEX idx_studio_settings_owner ON studio_settings (owner)"
+      ]
     },
     {
       "name": "studio_takes",
@@ -317,7 +350,10 @@
           "type": "select",
           "required": false,
           "system": false,
-          "selectValues": ["16:9", "9:16"]
+          "selectValues": [
+            "16:9",
+            "9:16"
+          ]
         },
         {
           "name": "filename",
@@ -354,17 +390,24 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE INDEX idx_studio_takes_project ON studio_takes (project, created DESC)"]
+      "indexes": [
+        "CREATE INDEX idx_studio_takes_project ON studio_takes (project, created DESC)"
+      ]
     },
     {
       "name": "studio_scenes",
@@ -407,26 +450,33 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
-      "indexes": ["CREATE INDEX idx_studio_scenes_owner ON studio_scenes (owner, created DESC)"]
+      "indexes": [
+        "CREATE INDEX idx_studio_scenes_owner ON studio_scenes (owner, created DESC)"
+      ]
     },
     {
       "name": "remote_sessions",
       "type": "base",
       "apiRules": {
-        "list": "@request.auth.id != '' && (owner = @request.auth.id || controller = @request.auth.id || (status = 'aguardando' && expires_at > @now))",
-        "view": "@request.auth.id != '' && (owner = @request.auth.id || controller = @request.auth.id || (status = 'aguardando' && expires_at > @now))",
-        "create": "@request.auth.id != '' && @request.body.owner = @request.auth.id",
-        "update": "@request.auth.id != '' && ((owner = @request.auth.id) || (controller = '' && status = 'aguardando' && expires_at > @now && @request.body.controller = @request.auth.id && @request.body.status = 'aguardando'))",
+        "list": "@request.auth.id != '' && (owner = @request.auth.id || (controller != '' && controller = @request.auth.id) || (status = 'aguardando' && controller = '' && expires_at > @now))",
+        "view": "@request.auth.id != '' && (owner = @request.auth.id || (controller != '' && controller = @request.auth.id) || (status = 'aguardando' && controller = '' && expires_at > @now))",
+        "create": "@request.auth.id != '' && @request.body.owner = @request.auth.id && @request.body.status = 'aguardando' && @request.body.controller = ''",
+        "update": "@request.auth.id != '' && ((owner = @request.auth.id) || (controller = '' && status = 'aguardando' && expires_at > @now && @request.body.controller = @request.auth.id && @request.body.status = 'aguardando' && @request.body.session_key = session_key && @request.body.pairing_code = pairing_code && @request.body.expires_at = expires_at && @request.body.owner = owner))",
         "delete": "@request.auth.id != '' && owner = @request.auth.id"
       },
       "fields": [
@@ -468,7 +518,12 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["aguardando", "aprovada", "revogada", "expirada"]
+          "selectValues": [
+            "aguardando",
+            "aprovada",
+            "revogada",
+            "expirada"
+          ]
         },
         {
           "name": "device_label",
@@ -487,14 +542,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [
@@ -509,8 +569,8 @@
       "apiRules": {
         "list": "@request.auth.id != '' && (owner = @request.auth.id || controller = @request.auth.id)",
         "view": "@request.auth.id != '' && (owner = @request.auth.id || controller = @request.auth.id)",
-        "create": "@request.auth.id != '' && controller = @request.auth.id && session.status = 'aprovada' && session.controller = @request.auth.id",
-        "update": "@request.auth.id != '' && owner = @request.auth.id",
+        "create": "@request.auth.id != '' && controller = @request.auth.id && session.status = 'aprovada' && session.controller = @request.auth.id && session.expires_at > @now",
+        "update": "@request.auth.id != '' && (owner = @request.auth.id || (controller = @request.auth.id && session.status = 'aprovada' && session.expires_at > @now))",
         "delete": null
       },
       "fields": [
@@ -552,7 +612,10 @@
           "type": "select",
           "required": true,
           "system": false,
-          "selectValues": ["avancar_slide", "voltar_slide"]
+          "selectValues": [
+            "avancar_slide",
+            "voltar_slide"
+          ]
         },
         {
           "name": "payload",
@@ -577,14 +640,19 @@
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate"]
+          "autodateTriggers": [
+            "onCreate"
+          ]
         },
         {
           "name": "updated",
           "type": "autodate",
           "required": false,
           "system": false,
-          "autodateTriggers": ["onCreate", "onUpdate"]
+          "autodateTriggers": [
+            "onCreate",
+            "onUpdate"
+          ]
         }
       ],
       "indexes": [

@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone } from 'lucide-react'
+import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { Button } from '@/components/ui/button'
+import ConnectIpadDialog from '@/components/studio/ConnectIpadDialog'
 import { cn } from '@/lib/utils'
 
 const navItems = [
@@ -32,6 +34,7 @@ export const BrandMark = ({ compact = false }: { compact?: boolean }) => (
 const AppShell = () => {
   const { user, logout } = useStudioAuth()
   const navigate = useNavigate()
+  const [ipadDialogOpen, setIpadDialogOpen] = useState(false)
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
@@ -69,6 +72,15 @@ const AppShell = () => {
               {user?.email}
             </span>
             <Button
+              variant="outline"
+              size="sm"
+              className="gap-2"
+              onClick={() => setIpadDialogOpen(true)}
+            >
+              <Tablet className="h-4 w-4" />
+              <span className="hidden sm:inline">Conectar iPad</span>
+            </Button>
+            <Button
               variant="ghost"
               size="sm"
               className="gap-2 text-muted-foreground"
@@ -83,6 +95,13 @@ const AppShell = () => {
           </div>
         </div>
       </header>
+
+      <ConnectIpadDialog
+        open={ipadDialogOpen}
+        onOpenChange={setIpadDialogOpen}
+        projectId={null}
+        projectTitle={null}
+      />
 
       <main className="flex-1">
         <Outlet />

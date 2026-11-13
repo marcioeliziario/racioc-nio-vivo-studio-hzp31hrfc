@@ -1,4 +1,4 @@
-/** Controle remoto por iPad (v0.0.6A.1): pareamento, comandos e estado da sessão. */
+/** Controle remoto por iPad (v0.0.10): pareamento, comandos e estado da sessão. */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import pb from '@/lib/pocketbase/client'
 import { useRealtime } from '@/hooks/use-realtime'
@@ -22,6 +22,8 @@ export interface StudioState {
 export interface RemoteControllerState {
   session: RemoteSession | null
   phase: RemotePhase
+  /** true quando a sessão atual ainda está dentro do prazo de validade. */
+  ready: boolean
   pendingApproval: boolean
   lastCommand: RemoteCommand | null
   execCount: number
@@ -244,9 +246,12 @@ export const useRemoteControl = (role: 'mac' | 'ipad'): RemoteControllerState =>
     }
   }, [stateJson])
 
+  const ready = Boolean(session) && !isSessionExpired(session as RemoteSession)
+
   return {
     session,
     phase: phaseOf(session),
+    ready,
     pendingApproval: phaseOf(session) === 'solicitado',
     lastCommand,
     execCount,
