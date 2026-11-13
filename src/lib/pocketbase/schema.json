@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-13T00:28:00.331Z",
+  "generatedAt": "2026-11-13T16:56:20.839Z",
   "collections": [
     {
       "name": "users",
@@ -597,6 +597,46 @@
         "CREATE UNIQUE INDEX idx_remote_commands_client ON remote_commands (client_id)",
         "CREATE INDEX idx_remote_commands_session ON remote_commands (session, seq)"
       ]
+    },
+    {
+      "name": "studio_email_state",
+      "type": "base",
+      "apiRules": {
+        "list": null,
+        "view": null,
+        "create": null,
+        "update": null,
+        "delete": null
+      },
+      "fields": [
+        {
+          "name": "key",
+          "type": "text",
+          "required": true,
+          "system": false
+        },
+        {
+          "name": "detail",
+          "type": "text",
+          "required": false,
+          "system": false
+        },
+        {
+          "name": "created",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate"]
+        },
+        {
+          "name": "updated",
+          "type": "autodate",
+          "required": false,
+          "system": false,
+          "autodateTriggers": ["onCreate", "onUpdate"]
+        }
+      ],
+      "indexes": ["CREATE UNIQUE INDEX idx_studio_email_state_key ON studio_email_state (key)"]
     }
   ]
 }
