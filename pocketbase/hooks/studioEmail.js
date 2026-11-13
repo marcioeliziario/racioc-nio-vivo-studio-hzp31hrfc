@@ -46,7 +46,7 @@ cronAdd('studio_email_bootstrap', '*/5 * * * *', () => {
   }
 
   function runBootstrap() {
-    const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'onboarding@resend.dev'
+    const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'acesso@envios.raciociniovivo.com'
     const TO = 'marcio.eliziario@hotmail.com'
 
     function reason(r) {
@@ -138,7 +138,7 @@ onBootstrap((e) => {
 
   function runBootstrapAtServe() {
     try {
-      const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'onboarding@resend.dev'
+      const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'acesso@envios.raciociniovivo.com'
       const TO = 'marcio.eliziario@hotmail.com'
 
       function reason(r) {
@@ -218,7 +218,7 @@ onBootstrap((e) => {
 // conta Resend conectada (o projeto não tem SMTP configurado). Sem e.next():
 // o envio via Resend SUBSTITUI o mailer padrão (que falharia sem SMTP).
 onMailerRecordPasswordResetSend((e) => {
-  const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'onboarding@resend.dev'
+  const FROM = $os.getenv('STUDIO_EMAIL_FROM') || 'acesso@envios.raciociniovivo.com'
   const TO = 'marcio.eliziario@hotmail.com'
 
   function stateFlag(key) {
