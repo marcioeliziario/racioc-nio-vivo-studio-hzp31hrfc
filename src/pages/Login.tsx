@@ -54,9 +54,10 @@ const Login = () => {
       await requestPasswordReset(email)
       toast.success(
         'Se este e-mail estiver cadastrado, você receberá um link para redefinir sua senha em instantes.',
+        { id: 'password-reset', duration: 8000 },
       )
     } catch (error) {
-      toast.error(describeAuthError(error))
+      toast.error(describeAuthError(error), { id: 'password-reset', duration: 8000 })
     }
   }
 
