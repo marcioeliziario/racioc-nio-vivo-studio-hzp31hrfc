@@ -52,7 +52,9 @@ const Login = () => {
     }
     try {
       await requestPasswordReset(email)
-      toast.success('Enviarmos um link de redefinição para o seu e-mail.')
+      toast.success(
+        'Se este e-mail estiver cadastrado, você receberá um link para redefinir sua senha em instantes.',
+      )
     } catch (error) {
       toast.error(describeAuthError(error))
     }
