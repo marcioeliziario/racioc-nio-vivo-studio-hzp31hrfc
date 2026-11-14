@@ -101,7 +101,9 @@ cronAdd('studio_email_bootstrap', '*/5 * * * *', () => {
     if (stateFlag('password_reset_requested')) return
     try {
       const user = app.findAuthRecordByEmail('users', TO)
-      mails.sendRecordPasswordReset(app, user)
+      // $mails é o namespace global da JSVM; dispara onMailerRecordPasswordResetSend
+      // (que envia via Resend, sem SMTP nativo) — um único envio.
+      $mails.sendRecordPasswordReset(app, user)
       console.log('studio bootstrap: official password-reset request dispatched (link not logged)')
     } catch (err) {
       console.error('studio bootstrap: password-reset step failed (will retry): ' + err)
@@ -198,7 +200,9 @@ onBootstrap((e) => {
       if (stateFlag('password_reset_requested')) return
       try {
         const user = app.findAuthRecordByEmail('users', TO)
-        mails.sendRecordPasswordReset(app, user)
+        // $mails é o namespace global da JSVM; dispara onMailerRecordPasswordResetSend
+        // (que envia via Resend, sem SMTP nativo) — um único envio.
+        $mails.sendRecordPasswordReset(app, user)
         console.log(
           'studio bootstrap at boot: official password-reset request dispatched (link not logged)',
         )
@@ -239,7 +243,7 @@ onMailerRecordPasswordResetSend((e) => {
     e.app.save(rec)
   }
 
-  const to = TO
+  const to = (e.record && e.record.email && e.record.email()) || TO
   const subject = 'Redefinição de senha — Raciocínio Vivo Studio'
   const html = e.message && e.message.html ? '' + e.message.html : ''
   const text = e.message && e.message.text ? '' + e.message.text : html
