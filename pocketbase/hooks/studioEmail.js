@@ -250,8 +250,16 @@ onMailerRecordPasswordResetSend((e) => {
 
   const to = (e.record && e.record.email && e.record.email()) || TO
   const subject = 'Redefinição de senha — Raciocínio Vivo Studio'
-  const html = e.message && e.message.html ? '' + e.message.html : ''
-  const text = e.message && e.message.text ? '' + e.message.text : html
+
+  // Substitui o placeholder {RESET_URL} (não nativo do PocketBase) pelo link
+  // real da rota do frontend, com o token url-encoded. O token NUNCA é logado.
+  const token = e.meta && e.meta.token ? '' + e.meta.token : ''
+  const base = ('' + e.app.settings().meta.appURL).replace(/\/+$/, '')
+  const resetUrl = base + '/confirm-password-reset?token=' + encodeURIComponent(token)
+  const fillReset = (s) => ('' + s).split('{RESET_URL}').join(resetUrl)
+
+  const html = e.message && e.message.html ? fillReset(e.message.html) : ''
+  const text = e.message && e.message.text ? fillReset(e.message.text) : html
 
   let ok = false
   try {
