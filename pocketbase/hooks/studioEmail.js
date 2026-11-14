@@ -254,8 +254,10 @@ onMailerRecordPasswordResetSend((e) => {
   // Substitui o placeholder {RESET_URL} (não nativo do PocketBase) pelo link
   // real da rota do frontend, com o token url-encoded. O token NUNCA é logado.
   const token = e.meta && e.meta.token ? '' + e.meta.token : ''
-  const base = ('' + e.app.settings().meta.appURL).replace(/\/+$/, '')
-  const resetUrl = base + '/confirm-password-reset?token=' + encodeURIComponent(token)
+  // Host PÚBLICO do preview: o appURL do PocketBase é o host interno
+  // (*.shrd01.internal.goskip.dev), inacessível pelo navegador do usuário.
+  const PUBLIC_BASE = 'https://raciocinio-vivo-studio-371e1--preview.goskip.app'
+  const resetUrl = PUBLIC_BASE + '/confirm-password-reset?token=' + encodeURIComponent(token)
   const fillReset = (s) => ('' + s).split('{RESET_URL}').join(resetUrl)
 
   const html = e.message && e.message.html ? fillReset(e.message.html) : ''
