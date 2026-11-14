@@ -5,6 +5,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { AuthProvider, useStudioAuth } from '@/context/StudioAuth'
 import AppShell from '@/components/studio/AppShell'
 import Login from './pages/Login'
+import ConfirmPasswordReset from './pages/ConfirmPasswordReset'
 import Biblioteca from './pages/Biblioteca'
 import Estudio from './pages/Estudio'
 import Configuracoes from './pages/Configuracoes'
@@ -35,6 +36,7 @@ const App = () => (
       <AuthProvider>
         <Routes>
           <Route path="/entrar" element={<Login />} />
+          <Route path="/confirm-password-reset" element={<ConfirmPasswordReset />} />
           <Route
             element={
               <RequireAuth>
