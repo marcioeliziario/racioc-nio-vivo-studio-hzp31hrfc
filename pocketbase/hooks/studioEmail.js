@@ -4,6 +4,11 @@
 // $connectors.executeAsOwner) e dispara, uma única vez, um e-mail de teste
 // e a solicitação de redefinição para o professor.
 //
+// Remetente fixo: acesso@studio.raciociniovivo.com (domínio verificado na
+// Resend, região sa-east-1).
+// API de envio: $mails (namespace global da JSVM). A forma antiga `mails.`
+// não existe nesta versão do PocketBase e causava "mails is not defined".
+//
 // Toda a lógica vive DENTRO de cada callback: a JSVM do PocketBase executa
 // callbacks em um pool separado e não enxerga declarações de topo de arquivo.
 //
