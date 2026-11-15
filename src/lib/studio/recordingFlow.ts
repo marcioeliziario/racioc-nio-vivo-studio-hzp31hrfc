@@ -52,6 +52,7 @@ export type FinalizationAction =
   | { type: 'ASPECT_SAVING'; aspect: AspectKey }
   | { type: 'ASPECT_SAVED'; aspect: AspectKey }
   | { type: 'ASPECT_FAILED'; aspect: AspectKey; stage: FailureStage; message: string }
+  | { type: 'RETRY_SAVING' }
   | { type: 'COMPLETED' }
   | { type: 'PARTIAL' }
   | { type: 'SAVE_FAILED' }
@@ -75,15 +76,43 @@ export const finalizationReducer = (
     case 'ASPECT_SAVING':
       return { ...state, phase: 'saving' }
     case 'ASPECT_SAVED':
-      return { ...state, phase: 'saving', saved: [...state.saved, action.aspect] }
-    case 'ASPECT_FAILED':
+      return {
+        ...state,
+        phase: 'saving',
+        // P-6.2: salvar um formato nunca derruba os outros nem duplica entrada
+        saved: state.saved.includes(action.aspect) ? state.saved : [...state.saved, action.aspect],
+        // P-6.2 (retry): uma falha anterior deste formato ficou resolvida
+        failed: state.failed.filter((f) => f.aspect !== action.aspect),
+      }
+    case 'ASPECT_FAILED': {
+      // P-6.2 (retry): substitui a falha anterior do MESMO formato — a lista
+      // de falhas reflete o estado atual, sem acumular entradas velhas.
+      // Os formatos já salvos NUNCA são tocados aqui.
+      const failed = state.failed.filter((f) => f.aspect !== action.aspect)
       return {
         ...state,
         failed: [
-          ...state.failed,
+          ...failed,
           { aspect: action.aspect, stage: action.stage, message: action.message },
         ],
       }
+    }
+    case 'RETRY_SAVING':
+      // P-6.2 (retry): re-persistindo os formatos falhos. Os que já foram
+      // salvos continuam em `saved` — o retry NUNCA reinicia o estado.
+      return { ...state, phase: 'saving' }
+    case 'ASPECT_SAVED': {
+      // P-6.2 (retry): o formato volta para `saved` SEM duplicar (Set) e SEM
+      // tocar em nenhum outro formato — os downloads já confirmados ficam.
+      const saved = state.saved.includes(action.aspect)
+        ? state.saved
+        : [...state.saved, action.aspect]
+      return {
+        ...state,
+        saved,
+        failed: state.failed.filter((f) => f.aspect !== action.aspect),
+      }
+    }
     case 'COMPLETED':
       // P-6.1: conclusão completa SOMENTE quando nenhum formato falhou
       return { ...state, phase: 'saved' }
@@ -180,6 +209,12 @@ export const aspectStatusLabel = (status: AspectRecorderPhase): string => {
  * Fluxo: FINALIZING → stop dos gravadores (aguarda os eventos de stop de
  * cada um) → para cada formato: checa dados, persiste, confirma → COMPLETED
  * apenas se tudo foi salvo. Falha em um formato NUNCA descarta o outro.
+ *
+ * P-6.2: esta função roda UMA ÚNICA vez por tomada. A recuperação depois de
+ * uma conclusão parcial NUNCA deve re-executá-la — os MediaRecorder já
+ * estariam encerrados e os buffers consumidos (marcaria os dois formatos
+ * como "não produziu dados" e esvaziaria os downloads). Para isso existe
+ * runPersistRetry, abaixo, que só re-persiste o que pode falhar.
  */
 export interface FinalizeDeps {
   /** finaliza os dois gravadores e devolve os resultados (aguarda onstop) */
@@ -251,6 +286,91 @@ export const runFinalization = async (
   if (failed.length === 0 && saved.length === deps.aspects.length) {
     dispatch({ type: 'COMPLETED' })
   } else if (saved.length > 0) {
+    dispatch({ type: 'PARTIAL' })
+  } else {
+    dispatch({ type: 'SAVE_FAILED' })
+  }
+
+  return { saved, failed }
+}
+
+/**
+ * P-6.2 — RECOVERY de conclusão parcial/subtotal: decide o que ainda PODE ser
+ * recuperado, sem nunca re-executar a finalização (os MediaRecorder já estão
+ * encerrados e os buffers consumidos).
+ *
+ * Três casos por formato:
+ *  (a) falha de captura/gravação ('recording') — sem dados recuperáveis;
+ *  (b) falha de finalização sem blob em memória — sem dados recuperáveis;
+ *  (c) falha de persistência ('storage') — o Blob original ainda existe e
+ *      está íntegro: nova tentativa de persistência É POSSÍVEL.
+ *
+ * Formatos cujo resultado NÃO está em `results` (ou cujo blob veio vazio)
+ * são classificados como irrecuperáveis: para eles a UI deve oferecer
+ * "Iniciar nova gravação", nunca um retry tecnicamente impossível.
+ *
+ * A função é PURA: devolve apenas a decisão; a execução é runPersistRetry.
+ */
+export const recoveryPlan = (
+  failed: AspectFailure[],
+  results: RecordingResult[],
+): { retryable: RecordingResult[]; unrecoverable: AspectFailure[] } => {
+  const retryable: RecordingResult[] = []
+  const unrecoverable: AspectFailure[] = []
+  for (const failure of failed) {
+    const result = results.find((r) => r.aspect === failure.aspect)
+    // recuperável SOMENTE quando o blob original continua disponível e íntegro
+    if (result && result.blob && result.bytes > 0) retryable.push(result)
+    else unrecoverable.push(failure)
+  }
+  return { retryable, unrecoverable }
+}
+
+/**
+ * P-6.2 — Nova tentativa de persistência dos formatos cujo Blob original
+ * continua disponível. NUNCA chama stopRecorders nem re-executa
+ * runFinalization: os MediaRecorder já estão encerrados e os buffers
+ * consumidos — refinalizar marcaria os DOIS formatos como "não produziu
+ * dados" e esvaziaria a lista de downloads (a lacuna do cenário 8).
+ *
+ * Formatos JÁ salvos não são tocados (nem re-persistidos): preservar os
+ * arquivos válidos é o requisito central. Cada formato em retry ganha id
+ * PRÓPRIO (gerado pelo persist do chamador), nunca sobrescreve uma tomada
+ * anterior no IndexedDB.
+ */
+export const runPersistRetry = async (
+  deps: {
+    /** formatos com blob recuperável que vão ser re-persistidos agora */
+    retryable: RecordingResult[]
+    /** persiste UM formato no armazenamento local — resolve = confirmado */
+    persist: (result: RecordingResult) => Promise<void>
+    /** falhas IRRECUPERÁVEIS que continuam pendentes (impedem fase 'saved') */
+    otherFailures?: number
+  },
+  dispatch: (action: FinalizationAction) => void,
+): Promise<FinalizationOutcome> => {
+  const saved: AspectKey[] = []
+  const failed: AspectFailure[] = []
+  dispatch({ type: 'RETRY_SAVING' })
+
+  for (const result of deps.retryable) {
+    dispatch({ type: 'ASPECT_SAVING', aspect: result.aspect })
+    try {
+      await deps.persist(result)
+      dispatch({ type: 'ASPECT_SAVED', aspect: result.aspect })
+      saved.push(result.aspect)
+    } catch (error) {
+      const message = `Falha ao salvar ${result.aspect} no armazenamento local: ${(error as Error)?.message || 'erro desconhecido'}`
+      dispatch({ type: 'ASPECT_FAILED', aspect: result.aspect, stage: 'storage', message })
+      failed.push({ aspect: result.aspect, stage: 'storage', message })
+    }
+  }
+
+  if (saved.length > 0 && failed.length === 0 && (deps.otherFailures ?? 0) === 0) {
+    // os formatos em retry foram salvos; os que já estavam salvos continuam
+    dispatch({ type: 'COMPLETED' })
+  } else if (failed.length > 0 || (deps.otherFailures ?? 0) > 0) {
+    // continua parcial: os formatos já salvos NÃO foram reiniciados
     dispatch({ type: 'PARTIAL' })
   } else {
     dispatch({ type: 'SAVE_FAILED' })

@@ -49,6 +49,7 @@ import {
   takeFilename,
 } from '@/lib/studio/localTakes'
 import {
+  aspectLabel,
   mergeConfig,
   projectThumbUrl,
   settingsLogoUrl,
@@ -74,7 +75,9 @@ import {
   failureMessageFor,
   finalizationInitial,
   finalizationReducer,
+  recoveryPlan,
   runFinalization,
+  runPersistRetry,
   shouldBlockNavigation,
 } from '@/lib/studio/recordingFlow'
 import { shouldFailPersist } from '@/lib/studio/devFaults'
@@ -110,8 +113,21 @@ const Estudio = () => {
   const saveTimer = useRef<number | null>(null)
   /** Acumula os resultados já persistidos (usado pela finalização segura) */
   const savedResultsRef = useRef<RecordingResult[]>([])
-  /** guarda a última versão do finalize (para retry/falhas sem recriar closures) */
-  const finishRef = useRef<() => Promise<void>>(async () => {})
+  /**
+   * P-6.2: os resultados da ÚLTIMA finalização (blobs em memória). Necessário
+   * para o recovery: um formato que falhou só no armazenamento ('storage')
+   * pode ser re-persistido a partir do MESMO blob — retry de persistência.
+   * Formatos sem blob recuperável não entram em retry nenhum.
+   */
+  const lastResultsRef = useRef<RecordingResult[]>([])
+  /** falhas ainda pendentes que NÃO podem ser recuperadas (captura/finalização) */
+  const unrecoverableCountRef = useRef(0)
+  /** P-6.2: resultados com blob recuperável que podem ser re-persistidos */
+  const retryableRef = useRef<RecordingResult[]>([])
+  /** P-6.2: existe formato em falha cujo Blob ainda está disponível e íntegro? */
+  const [recoveryAvailable, setRecoveryAvailable] = useState(false)
+  /** true quando o usuário escolheu "Iniciar nova gravação" após falha irrecuperável */
+  const [recoveryClosed, setRecoveryClosed] = useState(false)
 
   const media = useMediaDevices()
   const annotations = useAnnotations(0)
@@ -342,6 +358,12 @@ const Estudio = () => {
   }
 
   const startRecording = async () => {
+    setRecoveryClosed(false)
+    setRecoveryAvailable(false)
+    retryableRef.current = []
+    lastResultsRef.current = []
+    unrecoverableCountRef.current = 0
+    savedResultsRef.current = []
     if (!media.cameraStreamRef.current) {
       const stream = await media.requestCamera({ video: true, audio: true })
       if (!stream) {
@@ -397,10 +419,59 @@ const Estudio = () => {
   }
 
   /**
+   * Persiste UM formato no IndexedDB — id próprio (projectId + formato +
+   * timestamp + aleatório), nunca sobrescreve uma tomada anterior.
+   *
+   * P-6.2: chamado pela finalização inicial e pela nova tentativa de
+   * persistência ("Tentar salvar novamente"); em ambos os caminhos é a
+   * MESMA função, com o MESMO contrato — resolve = confirmado no IndexedDB.
+   * A simulação dev-only (shouldFailPersist) falha no MESMO estágio
+   * 'storage' de uma falha real; em produção sempre devolve false.
+   */
+  const persistTake = async (result: RecordingResult) => {
+    if (shouldFailPersist(result.aspect)) {
+      throw new Error('Simulação dev-only: armazenamento local recusou o arquivo.')
+    }
+    if (!result.blob || result.bytes === 0) {
+      throw new Error('Sem dados de vídeo para salvar.')
+    }
+    const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
+    const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
+      .toString(36)
+      .slice(2, 7)}`
+    await saveTake({
+      id,
+      projectId,
+      aspect: result.aspect,
+      filename,
+      mimeType: result.mimeType,
+      bytes: result.bytes,
+      durationMs: result.durationMs,
+      createdAt: Date.now(),
+      blob: result.blob,
+    })
+    await studioService
+      .createTake?.({
+        projectId,
+        aspect: result.aspect,
+        filename,
+        mimeType: result.mimeType,
+        bytes: result.bytes,
+        durationMs: result.durationMs,
+      })
+      .catch(() => undefined)
+    savedResultsRef.current.push({ ...result, filename })
+  }
+
+  /**
    * Finalização segura (P-15.1): para os gravadores, espera os eventos stop,
    * verifica os blobs e persiste cada formato individualmente no IndexedDB.
    * O estado 'saving' só vira 'saved' depois da confirmação do saveTake —
    * o evento stop, por si só, NÃO é tratado como confirmação de persistência.
+   *
+   * P-6.2: roda UMA ÚNICA vez por tomada. Os resultados (blobs em memória)
+   * ficam guardados em lastResultsRef para o recovery — "Tentar novamente"
+   * NUNCA re-executa esta função (ver recoverFailedAspects).
    */
   const finishRecording = async () => {
     setBusy(true)
@@ -409,47 +480,25 @@ const Estudio = () => {
       const outcome = await runFinalization(
         {
           aspects: ['16:9', '9:16'],
-          stopRecorders: () => recorder.stop(),
-          persist: async (result) => {
-            // SIMULAÇÃO DEV-ONLY (validação do P-6.1): falha de persistência de
-            // UM formato, no MESMO estágio 'storage' de uma falha real. Em
-            // produção shouldFailPersist sempre devolve false.
-            if (shouldFailPersist(result.aspect)) {
-              throw new Error('Simulação dev-only: armazenamento local recusou o arquivo.')
-            }
-            const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
-            const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
-              .toString(36)
-              .slice(2, 7)}`
-            if (!result.blob) {
-              throw new Error('Sem dados de vídeo para salvar.')
-            }
-            await saveTake({
-              id,
-              projectId,
-              aspect: result.aspect,
-              filename,
-              mimeType: result.mimeType,
-              bytes: result.bytes,
-              durationMs: result.durationMs,
-              createdAt: Date.now(),
-              blob: result.blob,
-            })
-            await studioService
-              .createTake?.({
-                projectId,
-                aspect: result.aspect,
-                filename,
-                mimeType: result.mimeType,
-                bytes: result.bytes,
-                durationMs: result.durationMs,
-              })
-              .catch(() => undefined)
-            savedResultsRef.current.push({ ...result, filename })
+          // P-6.2: captura TODOS os resultados com blob (inclusive os de
+          // formatos que falharam só no storage) para o recovery
+          stopRecorders: async () => {
+            const all = await recorder.stop()
+            lastResultsRef.current = all.slice()
+            return all
           },
+          persist: persistTake,
         },
         dispatchFinalization,
       )
+
+      // P-6.2: calcula o plano de recovery — quantas falhas são
+      // IRRECUPERÁVEIS (sem blob: captura/finalização) e quais têm o Blob
+      // original ainda disponível (falha de persistência = retry possível).
+      const plan = recoveryPlan(outcome.failed, lastResultsRef.current)
+      unrecoverableCountRef.current = plan.unrecoverable.length
+      retryableRef.current = plan.retryable
+      setRecoveryAvailable(plan.retryable.length > 0)
 
       setResults(savedResultsRef.current)
       setTakes(await listTakes(projectId))
@@ -492,6 +541,77 @@ const Estudio = () => {
     } finally {
       setBusy(false)
     }
+  }
+
+  /**
+   * P-6.2 — "Tentar novamente" após conclusão parcial. NUNCA re-executa
+   * finishRecording (os MediaRecorder já estão encerrados e os buffers
+   * consumidos — re-finalizar marcaria os DOIS formatos como "não produziu
+   * dados" e esvaziaria a lista de downloads, a lacuna do cenário 8).
+   *
+   * A nova tentativa opera APENAS sobre a persistência dos formatos cujo
+   * Blob original ainda está disponível e íntegro (falha no estágio
+   * 'storage'). Os formatos já salvos não são tocados; cada retry gera id
+   * PRÓPRIO (persistTake), nunca sobrescrevendo uma tomada anterior.
+   */
+  const retryPersist = async () => {
+    const retryable = retryableRef.current
+    if (!retryable.length) return
+    setBusy(true)
+    try {
+      const outcome = await runPersistRetry(
+        { retryable, persist: persistTake, otherFailures: unrecoverableCountRef.current },
+        dispatchFinalization,
+      )
+      // merge: os downloads já confirmados permanecem — o retry NUNCA esvazia
+      setResults((prev) => {
+        const merged = [...prev]
+        for (const item of savedResultsRef.current) {
+          if (!merged.some((m) => m.aspect === item.aspect && m.filename === item.filename)) {
+            merged.push(item)
+          }
+        }
+        return merged
+      })
+      savedResultsRef.current = []
+      setTakes(await listTakes(projectId))
+      if (outcome.failed.length === 0 && unrecoverableCountRef.current === 0) {
+        toast.success(
+          `Formato ${outcome.saved.join(' e ')} salvo neste navegador após nova tentativa.`,
+        )
+      } else if (outcome.failed.length > 0) {
+        toast.error(
+          `Ainda não foi possível salvar ${outcome.failed
+            .map((f) => f.aspect)
+            .join(
+              ' e ',
+            )}: nova tentativa de salvamento falhou. Os formatos já salvos continuam disponíveis para download.`,
+        )
+      }
+    } catch (error) {
+      const message = (error as Error)?.message || 'Falha ao salvar novamente.'
+      dispatchFinalization({ type: 'PARTIAL' })
+      toast.error(`Nova tentativa de salvamento falhou: ${message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
+   * P-6.2 — "Iniciar nova gravação": usado quando o formato falho NÃO tem
+   * dados recuperáveis (falha de captura/gravação ou de finalização). Limpa
+   * o estado de recuperação SEM tocar em nenhum arquivo já persistido —
+   * a nova gravação cria tomadas com ids próprios.
+   */
+  const startNewAfterFailure = () => {
+    setRecoveryClosed(true)
+    setRecoveryAvailable(false)
+    retryableRef.current = []
+    lastResultsRef.current = []
+    unrecoverableCountRef.current = 0
+    savedResultsRef.current = []
+    dispatchFinalization({ type: 'RESET' })
+    setGuardBypass(false)
   }
 
   const downloadAll = () => {
@@ -716,7 +836,9 @@ const Estudio = () => {
                 dispatchFinalization({ type: 'RESET' })
                 setGuardBypass(false)
               }}
-              onRetry={() => void finishRecording()}
+              onRetry={() => void retryPersist()}
+              onNewRecording={startNewAfterFailure}
+              retryAllowed={recoveryAvailable && !recoveryClosed}
             />
             <AspectStatusBadges
               status={recorder.aspectStatus}
@@ -879,9 +1001,16 @@ const Estudio = () => {
           {results.length ? (
             <div className="rv-card p-4">
               <div className="flex items-center justify-between">
-                <h2 className="font-display text-sm font-semibold">Gravação pronta</h2>
+                <h2 className="font-display text-sm font-semibold">
+                  {results.length === 2 ? 'Gravação pronta' : 'Gravação concluída parcialmente'}
+                </h2>
                 <Button size="sm" className="gap-2" onClick={downloadAll}>
-                  <Download className="h-4 w-4" /> Baixar os dois arquivos
+                  <Download className="h-4 w-4" />{' '}
+                  {results.length === 2
+                    ? 'Baixar os dois arquivos'
+                    : `Baixar ${results.length === 1 ? 'o arquivo' : 'os arquivos'} salvo${
+                        results.length === 1 ? '' : 's'
+                      }`}
                 </Button>
               </div>
               <div className="mt-3 grid gap-2 sm:grid-cols-2">
@@ -912,6 +1041,41 @@ const Estudio = () => {
                 Os arquivos também ficaram guardados neste navegador (abaixo) — nenhum vídeo foi
                 enviado ao servidor.
               </p>
+              {/* P-6.2: recuperação pós-falha — nunca re-finaliza os gravadores */}
+              {!finalization.failed.length ? null : (
+                <div className="mt-3 rounded-lg border border-destructive/30 bg-destructive/5 p-3">
+                  <p className="text-xs font-medium text-destructive">
+                    {finalization.failed.map((f) => `${aspectLabel(f.aspect)} falhou`).join(' · ')}:
+                  </p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    {finalization.failed.map((f) => failureMessageFor(f)).join(' ')}
+                    {recoveryAvailable
+                      ? ' O arquivo desta tomada ainda está disponível — você pode tentar salvá-lo novamente sem afetar os formatos já salvos.'
+                      : ' Não há como recuperar este vídeo — inicie uma nova gravação. Os formatos já salvos continuam disponíveis para download.'}
+                  </p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {recoveryAvailable && !recoveryClosed ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="gap-1.5"
+                        disabled={busy}
+                        onClick={() => void retryPersist()}
+                      >
+                        <Save className="h-3.5 w-3.5" /> Tentar salvar novamente
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="gap-1.5"
+                      onClick={startNewAfterFailure}
+                    >
+                      <CircleDot className="h-3.5 w-3.5" /> Iniciar nova gravação
+                    </Button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : null}
 

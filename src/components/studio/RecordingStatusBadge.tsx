@@ -5,7 +5,7 @@
  * - AspectStatusBadges: estado INDEPENDENTE de cada gravador — 16:9 e 9:16
  *   com fase e mensagem de erro próprias, em pt-BR.
  */
-import { Camera, CircleAlert, Check, Loader2, RotateCcw, X } from 'lucide-react'
+import { Camera, CircleAlert, CircleDot, Check, Loader2, RotateCcw, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { AspectKey, AspectStatusMap } from '@/types/studio'
 import {
@@ -22,8 +22,16 @@ interface RecordingStatusBadgeProps {
   elapsed?: number
   /** limpa o estado de finalização após falha parcial/total (decisão do usuário) */
   onDiscardFailure?: () => void
-  /** tenta finalizar/salvar novamente após uma falha */
+  /**
+   * P-6.2: nova tentativa de PERSISTÊNCIA — só oferecida quando o Blob do
+   * formato em falha ainda está disponível (falha no estágio 'storage').
+   * NUNCA re-executa a finalização (buffers já consumidos).
+   */
   onRetry?: () => void
+  /** P-6.2: inicia uma nova gravação quando a falha é irrecuperável */
+  onNewRecording?: () => void
+  /** P-6.2: false quando NÃO há Blob recuperável — substitui 'Tentar novamente' */
+  retryAllowed?: boolean
 }
 
 const formatElapsed = (ms: number): string => {
@@ -58,6 +66,8 @@ const RecordingStatusBadge = ({
   elapsed = 0,
   onDiscardFailure,
   onRetry,
+  onNewRecording,
+  retryAllowed = true,
 }: RecordingStatusBadgeProps) => {
   const Icon = PHASE_ICONS[state.phase] ?? CircleAlert
   const busy = state.phase === 'finalizing' || state.phase === 'saving'
@@ -77,13 +87,23 @@ const RecordingStatusBadge = ({
             <span className="tabular-nums">· {formatElapsed(elapsed)}</span>
           ) : null}
         </span>
-        {terminal && onRetry ? (
+        {terminal && onRetry && retryAllowed ? (
           <button
             type="button"
             className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary"
             onClick={onRetry}
           >
             <RotateCcw className="h-3 w-3" /> Tentar novamente
+          </button>
+        ) : null}
+        {terminal && onNewRecording && !retryAllowed ? (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-secondary"
+            onClick={onNewRecording}
+            title="O formato com falha não pôde ser recuperado — inicie uma nova gravação"
+          >
+            <CircleDot className="h-3 w-3" /> Iniciar nova gravação
           </button>
         ) : null}
         {terminal && onDiscardFailure ? (

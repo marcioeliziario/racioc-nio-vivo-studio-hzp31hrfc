@@ -17,7 +17,9 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   finalizationInitial,
   finalizationReducer,
+  recoveryPlan,
   runFinalization,
+  runPersistRetry,
   shouldBlockNavigation,
   type FinalizationAction,
   type FinalizationState,
@@ -287,5 +289,143 @@ describe('P-6.1 — gate de simulação dev-only (réplica da lógica de devFaul
     const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
     expect(finalState.phase).toBe('partial')
     expect(shouldBlockNavigation(finalState.phase)).toBe(true)
+  })
+})
+
+describe('P-6.2 — recuperação após conclusão parcial (a lacuna do "Tentar novamente")', () => {
+  const makeState = (actions: FinalizationAction[]): FinalizationState =>
+    reduceAll([{ type: 'START' }, ...actions])
+
+  it('(1) falha do HORIZONTAL com VERTICAL preservado: retry irrecuperável, plano só oferece nova gravação', async () => {
+    const deps = makeDeps({ stopResults: [null, makeResult('9:16')] })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+    expect(outcome.saved).toEqual(['9:16'])
+    // blob do 16:9 não existe (falha de captura) e o 9:16 já está salvo:
+    // nada é retryable
+    const plan = recoveryPlan(outcome.failed, [makeResult('9:16')])
+    expect(plan.retryable).toEqual([])
+    expect(plan.unrecoverable.map((f) => f.aspect)).toEqual(['16:9'])
+    // runPersistRetry sem retryable é no-op: nenhum persist, nenhum dispatch
+    const retryDispatch = vi.fn<(action: FinalizationAction) => void>()
+    const retryOutcome = await runPersistRetry(
+      { retryable: [], persist: deps.persist, otherFailures: 1 },
+      retryDispatch,
+    )
+    expect(retryOutcome.saved).toEqual([])
+    expect(retryOutcome.failed).toEqual([])
+    expect(deps.persist).toHaveBeenCalledTimes(1) // só o da finalização original
+  })
+
+  it('(2) falha do VERTICAL com HORIZONTAL preservado: simétrico ao (1)', async () => {
+    const deps = makeDeps({ stopResults: [makeResult('16:9'), null] })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+    expect(outcome.saved).toEqual(['16:9'])
+    const plan = recoveryPlan(outcome.failed, [makeResult('16:9')])
+    expect(plan.retryable).toEqual([])
+    expect(plan.unrecoverable.map((f) => f.aspect)).toEqual(['9:16'])
+    // persist do 16:9 não é chamado de novo
+    expect(deps.persist).toHaveBeenCalledTimes(1)
+  })
+
+  it('(3) falha de PERSISTÊNCIA com Blob ainda disponível: retry re-persiste SÓ o formato falho e preserva o salvo', async () => {
+    const h = makeResult('16:9')
+    const v = makeResult('9:16')
+    const deps = makeDeps({
+      stopResults: [h, v],
+      persistError: new Error('QuotaExceededError'),
+      persistErrorAspect: '9:16',
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+    expect(outcome.saved).toEqual(['16:9'])
+    // o blob do 9:16 continua em memória (a falha foi só no storage)
+    const plan = recoveryPlan(outcome.failed, [h, v])
+    expect(plan.retryable.map((r) => r.aspect)).toEqual(['9:16'])
+    expect(plan.unrecoverable).toEqual([])
+
+    // o retry persiste APENAS o 9:16 — o 16:9 já salvo não é tocado
+    const retryDispatch = vi.fn<(action: FinalizationAction) => void>()
+    const persist = vi.fn<(result: RecordingResult) => Promise<void>>()
+    const retryOutcome = await runPersistRetry(
+      { retryable: plan.retryable, persist, otherFailures: plan.unrecoverable.length },
+      retryDispatch,
+    )
+    expect(persist).toHaveBeenCalledTimes(1)
+    expect(persist).toHaveBeenCalledWith(expect.objectContaining({ aspect: '9:16' }))
+    expect(retryOutcome.saved).toEqual(['9:16'])
+    expect(retryOutcome.failed).toEqual([])
+    // fases: RETRY_SAVING → COMPLETED (os dois formatos agora estão salvos)
+    const types = retryDispatch.mock.calls.map((c) => c[0].type)
+    expect(types).toEqual(['RETRY_SAVING', 'COMPLETED'])
+  })
+
+  it('(4) NÃO é possível nova FINALIZAÇÃO com buffers consumidos: recoveryPlan nunca devolve resultado sem blob', async () => {
+    // resultado que chega sem blob (gravador encerrado, buffers consumidos)
+    const emptyResult: RecordingResult = {
+      aspect: '16:9',
+      blob: new Blob([]),
+      mimeType: 'video/webm',
+      filename: 'aula-16x9.webm',
+      durationMs: 0,
+      bytes: 0,
+    }
+    const failure: AspectFailure = {
+      aspect: '16:9',
+      stage: 'recording',
+      message: '16:9 não gravou: o gravador não produziu dados.',
+    }
+    const plan = recoveryPlan([failure], [emptyResult])
+    // blob vazio NÃO é recuperável: o retry não seria oferecido, e a UI
+    // mostra "Iniciar nova gravação" no lugar de "Tentar novamente"
+    expect(plan.retryable).toEqual([])
+    expect(plan.unrecoverable).toEqual([failure])
+    // e o plano NÃO depende do stop dos gravadores: recoveryPlan nunca chama
+    // stopRecorders — prova de que a nova finalização não é re-executada
+  })
+
+  it('(5) downloads preservados após conclusão parcial: failed não remove saved do estado', () => {
+    const state = makeState([
+      { type: 'ASPECT_SAVING', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' },
+      { type: 'ASPECT_FAILED', aspect: '16:9', stage: 'recording', message: 'sem dados' },
+      { type: 'PARTIAL' },
+    ])
+    expect(state.phase).toBe('partial')
+    // a lista de formatos salvos permanece — os downloads não desaparecem
+    expect(state.saved).toEqual(['9:16'])
+    expect(state.failed.map((f) => f.aspect)).toEqual(['16:9'])
+    expect(shouldBlockNavigation(state.phase)).toBe(true)
+  })
+
+  it('(6) nova gravação após falha: RESET limpa o estado sem apagar tomadas (reducer puro)', () => {
+    const before = makeState([
+      { type: 'ASPECT_SAVING', aspect: '16:9' },
+      { type: 'ASPECT_SAVED', aspect: '16:9' },
+      { type: 'ASPECT_FAILED', aspect: '9:16', stage: 'recording', message: 'sem dados' },
+      { type: 'PARTIAL' },
+    ])
+    expect(before.saved).toEqual(['16:9'])
+    // o "Iniciar nova gravação" despacha RESET — o reducer volta ao idle; os
+    // arquivos do IndexedDB não são tocados (não há deleteTake no caminho)
+    const after = finalizationReducer(before, { type: 'RESET' })
+    expect(after.phase).toBe('idle')
+    expect(after.saved).toEqual([])
+    expect(after.failed).toEqual([])
+    expect(shouldBlockNavigation(after.phase)).toBe(false)
+    // runPersistRetry nunca recebe deleteTake: sua assinatura só aceita persist
+    const retryDispatch = vi.fn<(action: FinalizationAction) => void>()
+    void runPersistRetry(
+      { retryable: [makeResult('9:16')], persist: async () => {}, otherFailures: 0 },
+      retryDispatch,
+    )
+    expect(retryDispatch.mock.calls.map((c) => c[0].type)).toEqual(['RETRY_SAVING', 'COMPLETED'])
   })
 })

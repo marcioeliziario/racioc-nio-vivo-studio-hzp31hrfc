@@ -11,7 +11,7 @@
  * roda com `pnpm vitest run`.
  * @vitest-environment jsdom
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { RecordingStatusBadge, AspectStatusBadges } from '@/components/studio/RecordingStatusBadge'
 import {
@@ -58,6 +58,77 @@ describe('P-6.1 — RecordingStatusBadge (estado global por formato)', () => {
     expect(screen.queryByText('Salvo localmente')).toBeNull()
     // falha do formato exibida em pt-BR, com o aspecto identificado
     expect(screen.getByText(/16:9 não gravou/i)).toBeTruthy()
+  })
+})
+
+describe('P-6.2 — ações de recuperação do badge global', () => {
+  const partialState = stateFor({
+    phase: 'partial',
+    saved: ['9:16'],
+    failed: [
+      { aspect: '16:9', stage: 'storage', message: 'Falha ao salvar 16:9 no armazenamento local.' },
+    ],
+  })
+
+  it('(a) falha de PERSISTÊNCIA (blob disponível): oferece "Tentar novamente" e não oferece nova gravação', () => {
+    const onRetry = vi.fn()
+    const onNew = vi.fn()
+    render(
+      <RecordingStatusBadge
+        state={partialState}
+        onRetry={onRetry}
+        onNewRecording={onNew}
+        retryAllowed={true}
+      />,
+    )
+    const retry = screen.getByText('Tentar novamente')
+    expect(screen.queryByText('Iniciar nova gravação')).toBeNull()
+    retry.click()
+    expect(onRetry).toHaveBeenCalledTimes(1)
+    expect(onNew).not.toHaveBeenCalled()
+  })
+
+  it('(a) falha IRRECUPERÁVEL: troca "Tentar novamente" por "Iniciar nova gravação"', () => {
+    const onRetry = vi.fn()
+    const onNew = vi.fn()
+    render(
+      <RecordingStatusBadge
+        state={partialState}
+        onRetry={onRetry}
+        onNewRecording={onNew}
+        retryAllowed={false}
+      />,
+    )
+    expect(screen.queryByText('Tentar novamente')).toBeNull()
+    const fresh = screen.getByText('Iniciar nova gravação')
+    fresh.click()
+    expect(onNew).toHaveBeenCalledTimes(1)
+    expect(onRetry).not.toHaveBeenCalled()
+  })
+
+  it('(a) "Concluir mesmo assim" continua disponível nos dois casos', () => {
+    const onDiscard = vi.fn()
+    const { unmount } = render(
+      <RecordingStatusBadge
+        state={partialState}
+        onDiscardFailure={onDiscard}
+        onRetry={() => {}}
+        retryAllowed={true}
+      />,
+    )
+    screen.getByText('Concluir mesmo assim').click()
+    expect(onDiscard).toHaveBeenCalledTimes(1)
+    unmount()
+    render(
+      <RecordingStatusBadge
+        state={partialState}
+        onDiscardFailure={onDiscard}
+        onNewRecording={() => {}}
+        retryAllowed={false}
+      />,
+    )
+    screen.getByText('Concluir mesmo assim').click()
+    expect(onDiscard).toHaveBeenCalledTimes(2)
   })
 })
 
