@@ -18,7 +18,7 @@ import {
   useLocation,
   useNavigate,
 } from 'react-router-dom'
-import useNavigationGuard from '@/hooks/useNavigationGuard'
+import { useNavigationGuard } from '@/hooks/useNavigationGuard'
 import ExitConfirmDialog from '@/components/studio/ExitConfirmDialog'
 
 const probe = vi.fn()

@@ -83,7 +83,10 @@ describe('runFinalization — orquestração', () => {
     const dispatch = vi.fn()
     const stopRecorders = vi.fn().mockResolvedValue([result('16:9'), result('9:16')])
     const persist = vi.fn().mockResolvedValue(undefined)
-    const outcome = await runFinalization({ stopRecorders, persist }, dispatch)
+    const outcome = await runFinalization(
+      { aspects: ['16:9', '9:16'], stopRecorders, persist },
+      dispatch,
+    )
     expect(stopRecorders).toHaveBeenCalledTimes(1)
     expect(persist).toHaveBeenCalledTimes(2)
     expect(outcome).toEqual({
@@ -102,7 +105,10 @@ describe('runFinalization — orquestração', () => {
     // 16:9 falha na finalização; 9:16 grava bem
     const stopRecorders = vi.fn().mockResolvedValue([result('9:16')])
     const persist = vi.fn().mockResolvedValue(undefined)
-    const outcome = await runFinalization({ stopRecorders, persist }, dispatch)
+    const outcome = await runFinalization(
+      { aspects: ['16:9', '9:16'], stopRecorders, persist },
+      dispatch,
+    )
     expect(outcome.saved).toEqual(['9:16'])
     expect(outcome.failed).toEqual([
       { aspect: '16:9', stage: 'finalizing', message: 'Gravação 16:9 não produziu dados.' },
@@ -118,7 +124,10 @@ describe('runFinalization — orquestração', () => {
       .fn()
       .mockRejectedValueOnce(new Error('Cota estourada'))
       .mockResolvedValueOnce(undefined)
-    const outcome = await runFinalization({ stopRecorders, persist }, dispatch)
+    const outcome = await runFinalization(
+      { aspects: ['16:9', '9:16'], stopRecorders, persist },
+      dispatch,
+    )
     expect(outcome.saved).toEqual(['9:16'])
     expect(outcome.failed).toHaveLength(1)
     expect(outcome.failed[0].stage).toBe('storage')
@@ -131,7 +140,10 @@ describe('runFinalization — orquestração', () => {
   it('nunca despacha COMPLETED quando há qualquer falha', async () => {
     const dispatch = vi.fn()
     const stopRecorders = vi.fn().mockRejectedValue(new Error('gravador travou'))
-    const outcome = await runFinalization({ stopRecorders, persist: vi.fn() }, dispatch)
+    const outcome = await runFinalization(
+      { aspects: ['16:9', '9:16'], stopRecorders, persist: vi.fn() },
+      dispatch,
+    )
     expect(outcome.saved).toEqual([])
     expect(dispatch.mock.calls.map((c) => c[0].type)).not.toContain('COMPLETED')
   })
