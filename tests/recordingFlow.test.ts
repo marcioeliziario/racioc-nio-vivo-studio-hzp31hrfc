@@ -405,7 +405,40 @@ describe('P-6.2 — recuperação após conclusão parcial (a lacuna do "Tentar 
     expect(shouldBlockNavigation(state.phase)).toBe(true)
   })
 
-  it('(6) nova gravação após falha: RESET limpa o estado sem apagar tomadas (reducer puro)', () => {
+  it('(6) ASPECT_SAVED é idempotente: o mesmo formato NÃO é registrado duas vezes', () => {
+    const once = makeState([
+      { type: 'ASPECT_SAVING', aspect: '16:9' },
+      { type: 'ASPECT_SAVED', aspect: '16:9' },
+      { type: 'ASPECT_SAVING', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' },
+      // evento repetido do 16:9 (ex.: retry que re-confirma um formato já salvo)
+      { type: 'ASPECT_SAVED', aspect: '16:9' },
+    ])
+    expect(once.phase).toBe('saving')
+    expect(once.saved).toEqual(['16:9', '9:16']) // sem duplicata
+    expect(once.failed).toEqual([])
+
+    // repetição não sobrescreve nem reordena a lista acumulada de downloads
+    const duplicatedTwice = makeState([
+      { type: 'ASPECT_SAVING', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' },
+    ])
+    expect(duplicatedTwice.saved).toEqual(['9:16'])
+
+    // um formato já salvo permanece quando o evento do OUTRO formato chega
+    const both = makeState([
+      { type: 'ASPECT_SAVING', aspect: '16:9' },
+      { type: 'ASPECT_SAVED', aspect: '16:9' },
+      { type: 'ASPECT_FAILED', aspect: '9:16', stage: 'storage', message: 'quota' },
+      { type: 'ASPECT_SAVING', aspect: '9:16' },
+      { type: 'ASPECT_SAVED', aspect: '9:16' }, // retry do 9:16 após o 16:9 já salvo
+    ])
+    expect(both.saved).toEqual(['16:9', '9:16'])
+  })
+
+  it('(7) nova gravação após falha: RESET limpa o estado sem apagar tomadas (reducer puro)', () => {
     const before = makeState([
       { type: 'ASPECT_SAVING', aspect: '16:9' },
       { type: 'ASPECT_SAVED', aspect: '16:9' },

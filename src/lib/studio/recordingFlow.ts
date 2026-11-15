@@ -101,18 +101,6 @@ export const finalizationReducer = (
       // P-6.2 (retry): re-persistindo os formatos falhos. Os que já foram
       // salvos continuam em `saved` — o retry NUNCA reinicia o estado.
       return { ...state, phase: 'saving' }
-    case 'ASPECT_SAVED': {
-      // P-6.2 (retry): o formato volta para `saved` SEM duplicar (Set) e SEM
-      // tocar em nenhum outro formato — os downloads já confirmados ficam.
-      const saved = state.saved.includes(action.aspect)
-        ? state.saved
-        : [...state.saved, action.aspect]
-      return {
-        ...state,
-        saved,
-        failed: state.failed.filter((f) => f.aspect !== action.aspect),
-      }
-    }
     case 'COMPLETED':
       // P-6.1: conclusão completa SOMENTE quando nenhum formato falhou
       return { ...state, phase: 'saved' }
