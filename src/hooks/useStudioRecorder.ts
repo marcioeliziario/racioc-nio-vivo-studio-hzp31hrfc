@@ -25,15 +25,26 @@ export interface RecorderOptions {
   canvases: Partial<Record<AspectKey, HTMLCanvasElement | null>>
   fps?: number
   onError?: (message: string) => void
+  /** Chamado quando um gravador específico falha (P-6.1) */
+  onAspectError?: (aspect: AspectKey, stage: 'recording', message: string) => void
 }
 
-export const useStudioRecorder = ({ canvases, fps = 30, onError }: RecorderOptions) => {
+export const useStudioRecorder = ({
+  canvases,
+  fps = 30,
+  onError,
+  onAspectError,
+}: RecorderOptions) => {
   const [status, setStatus] = useState<RecorderStatus>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [recordingAspects, setRecordingAspects] = useState<AspectKey[]>([])
   const slotsRef = useRef<Partial<Record<AspectKey, Slot>>>({})
   const tickRef = useRef<number | null>(null)
   const mimeRef = useRef('')
+  /** Falhas por formato, lidas pela finalização segura (recordingFlow) */
+  const aspectErrorsRef = useRef<Partial<Record<AspectKey, string>>>({})
+  const onAspectErrorRef = useRef(onAspectError)
+  onAspectErrorRef.current = onAspectError
 
   const supportedMime = useCallback(() => {
     if (!mimeRef.current) mimeRef.current = pickMimeType()
@@ -59,6 +70,7 @@ export const useStudioRecorder = ({ canvases, fps = 30, onError }: RecorderOptio
         return false
       }
       const created: Partial<Record<AspectKey, Slot>> = {}
+      aspectErrorsRef.current = {}
       for (const aspect of aspects) {
         const canvas = canvases[aspect]
         if (!canvas) continue
@@ -85,14 +97,19 @@ export const useStudioRecorder = ({ canvases, fps = 30, onError }: RecorderOptio
           recorder.ondataavailable = (event) => {
             if (event.data && event.data.size > 0) slot.chunks.push(event.data)
           }
-          recorder.onerror = () =>
-            onError?.('A gravação foi interrompida por um erro do navegador.')
+          recorder.onerror = () => {
+            const message = 'A gravação deste formato foi interrompida por um erro do navegador.'
+            aspectErrorsRef.current[aspect] = message
+            onAspectErrorRef.current?.(aspect, 'recording', message)
+            onError?.(message)
+          }
           recorder.start(1000)
           created[aspect] = slot
         } catch (error) {
-          onError?.(
-            `Não foi possível iniciar a gravação: ${(error as Error)?.message || 'erro desconhecido'}`,
-          )
+          const message = `Não foi possível iniciar a gravação: ${(error as Error)?.message || 'erro desconhecido'}`
+          aspectErrorsRef.current[aspect] = message
+          onAspectErrorRef.current?.(aspect, 'recording', message)
+          onError?.(message)
         }
       }
       if (!Object.keys(created).length) return false
@@ -192,7 +209,9 @@ export const useStudioRecorder = ({ canvases, fps = 30, onError }: RecorderOptio
     setRecordingAspects([])
     setStatus('idle')
     setElapsed(0)
-    return results.filter((r) => r.bytes > 0)
+    // inclui resultados com bytes == 0 para que a finalização segura
+    // possa diferenciar "gravador não produziu dados" de "falha de storage"
+    return results
   }, [stopTicker])
 
   useEffect(
@@ -221,5 +240,7 @@ export const useStudioRecorder = ({ canvases, fps = 30, onError }: RecorderOptio
     resume,
     stop,
     setStatus,
+    /** Erros por formato registrados durante a gravação (P-6.1) */
+    aspectErrors: aspectErrorsRef.current,
   }
 }

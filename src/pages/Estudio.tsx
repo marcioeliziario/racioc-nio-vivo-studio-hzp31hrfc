@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -67,6 +67,16 @@ import type {
 } from '@/types/studio'
 import { describeAuthError } from '@/lib/studio/authErrors'
 import type { StoredTakeMeta } from '@/lib/studio/localTakes'
+import { useNavigationGuard } from '@/hooks/useNavigationGuard'
+import { RecordingStatusBadge } from '@/components/studio/RecordingStatusBadge'
+import ExitConfirmDialog from '@/components/studio/ExitConfirmDialog'
+import {
+  finalizationInitial,
+  finalizationReducer,
+  runFinalization,
+  shouldBlockNavigation,
+  type FinalizationState,
+} from '@/lib/studio/recordingFlow'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
@@ -97,6 +107,10 @@ const Estudio = () => {
   const canvasRefs = useRef<Partial<Record<AspectKey, HTMLCanvasElement | null>>>({})
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const saveTimer = useRef<number | null>(null)
+  /** Acumula os resultados já persistidos (usado pela finalização segura) */
+  const savedResultsRef = useRef<RecordingResult[]>([])
+  /** guarda a última versão do finalize (para retry/falhas sem recriar closures) */
+  const finishRef = useRef<() => Promise<void>>(async () => {})
 
   const media = useMediaDevices()
   const annotations = useAnnotations(0)
@@ -107,10 +121,54 @@ const Estudio = () => {
     onError: (message) => toast.error(message),
   })
 
+  /** Máquina de estados da finalização (P-15.1) */
+  const [finalization, dispatchFinalization] = useReducer(finalizationReducer, finalizationInitial)
+
+  /**
+   * Bloqueia navegação enquanto grava/finaliza/salva.
+   * A liberação só acontece quando a persistência real termina (estado 'saved')
+   * ou quando o usuário decide sair mesmo assim (bypass explícito).
+   */
+  const [guardBypass, setGuardBypass] = useState(false)
+  const navigationBlocked = shouldBlockNavigation(finalization.phase)
+  const blockActive =
+    (navigationBlocked || recorder.status === 'recording' || recorder.status === 'paused') &&
+    !guardBypass
+
+  const guard = useNavigationGuard(blockActive)
+  const exitDialogOpen = guard.pending
+
+  /** Navegação interna iniciada dentro da página: passa pelo diálogo quando bloqueada */
+  const attemptNavigation = (to: string) => {
+    if (guard.wouldBlock()) {
+      guard.intercept()
+      return
+    }
+    navigate(to)
+  }
+
   const activeAspect = config.activeAspect
   const frame: FrameConfig = config.frames[activeAspect]
   const activeSlide = slides[slideIndex] ?? null
   const brandName = settings?.brand_name || 'Raciocínio Vivo'
+
+  /**
+   * Saída forçada: interrompe os gravadores sem salvar e libera a navegação.
+   * Chamado quando o usuário confirma "Sair e perder a gravação" no diálogo —
+   * é a decisão explícita do usuário diante do risco de perda.
+   */
+  const forceExit = () => {
+    setGuardBypass(true)
+    const recorderStatus = recorder.status
+    guard.confirm()
+    // se a finalização ainda está em curso, ela continua em background,
+    // mas o usuário decidiu sair mesmo assim (decisão explícita de abandono)
+    if (recorderStatus === 'recording' || recorderStatus === 'paused') {
+      void recorder.stop()
+      dispatchFinalization({ type: 'RESET' })
+    }
+    navigate('/biblioteca')
+  }
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -257,6 +315,16 @@ const Estudio = () => {
     }
   }
 
+  // Atalho de teclado: Esc fecha o diálogo de saída quando aberto
+  useEffect(() => {
+    if (!exitDialogOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') guard.cancel()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [exitDialogOpen])
+
   const removeSlide = async (slide: StudioSlide) => {
     try {
       await studioService.deleteSlide(slide.id)
@@ -292,8 +360,14 @@ const Estudio = () => {
     setCountdown(null)
     const audio = media.buildRecordingAudioTrack()
     if (!audio) toast.warning('Gravando sem áudio: nenhum microfone ativo.')
+    setGuardBypass(false)
+    dispatchFinalization({ type: 'START' })
     const started = recorder.start(['16:9', '9:16'], audio)
-    if (!started) toast.error('Não foi possível iniciar o MediaRecorder neste navegador.')
+    if (!started) {
+      // nenhum gravador iniciou: volta ao repouso e libera a navegação
+      dispatchFinalization({ type: 'RESET' })
+      toast.error('Não foi possível iniciar o MediaRecorder neste navegador.')
+    }
   }
 
   useEffect(() => {
@@ -318,60 +392,90 @@ const Estudio = () => {
     })
   }
 
+  /**
+   * Finalização segura (P-15.1): para os gravadores, espera os eventos stop,
+   * verifica os blobs e persiste cada formato individualmente no IndexedDB.
+   * O estado 'saving' só vira 'saved' depois da confirmação do saveTake —
+   * o evento stop, por si só, NÃO é tratado como confirmação de persistência.
+   */
   const finishRecording = async () => {
     setBusy(true)
+    dispatchFinalization({ type: 'FINALIZING' })
     try {
-      const recorded = await recorder.stop()
-      if (!recorded.length) {
-        toast.error('Nenhum dado de vídeo foi produzido.')
-        return
-      }
-      const saved: RecordingResult[] = []
-      for (const result of recorded) {
-        const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
-        const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2, 7)}`
-        await saveTake({
-          id,
-          projectId,
-          aspect: result.aspect,
-          filename,
-          mimeType: result.mimeType,
-          bytes: result.bytes,
-          durationMs: result.durationMs,
-          createdAt: Date.now(),
-          blob: result.blob,
-        })
-        await studioService
-          .createTake?.({
-            projectId,
-            aspect: result.aspect,
-            filename,
-            mimeType: result.mimeType,
-            bytes: result.bytes,
-            durationMs: result.durationMs,
-          })
-          .catch(() => undefined)
-        saved.push({ ...result, filename })
-      }
-      setResults(saved)
+      const outcome = await runFinalization(
+        {
+          aspects: ['16:9', '9:16'],
+          stopRecorders: () => recorder.stop(),
+          persist: async (result) => {
+            const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
+            const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
+              .toString(36)
+              .slice(2, 7)}`
+            if (!result.blob) {
+              throw new Error('Sem dados de vídeo para salvar.')
+            }
+            await saveTake({
+              id,
+              projectId,
+              aspect: result.aspect,
+              filename,
+              mimeType: result.mimeType,
+              bytes: result.bytes,
+              durationMs: result.durationMs,
+              createdAt: Date.now(),
+              blob: result.blob,
+            })
+            await studioService
+              .createTake?.({
+                projectId,
+                aspect: result.aspect,
+                filename,
+                mimeType: result.mimeType,
+                bytes: result.bytes,
+                durationMs: result.durationMs,
+              })
+              .catch(() => undefined)
+            savedResultsRef.current.push({ ...result, filename })
+          },
+        },
+        dispatchFinalization,
+      )
+
+      setResults(savedResultsRef.current)
       setTakes(await listTakes(projectId))
-      const thumb = await captureThumbnail()
-      if (thumb && project) {
-        const form = new FormData()
-        form.append('thumbnail', thumb, 'capa.jpg')
-        form.append('status', 'gravado')
-        const updated = await studioService.updateProject(
-          project.id,
-          form as unknown as Record<string, unknown>,
+      savedResultsRef.current = []
+
+      const allSaved = outcome.failed.length === 0
+      if (allSaved) {
+        const thumb = await captureThumbnail()
+        if (thumb && project) {
+          const form = new FormData()
+          form.append('thumbnail', thumb, 'capa.jpg')
+          form.append('status', 'gravado')
+          const updated = await studioService.updateProject(
+            project.id,
+            form as unknown as Record<string, unknown>,
+          )
+          setProject(updated)
+        } else if (project) {
+          await studioService.updateProject(project.id, { status: 'gravado' })
+        }
+        toast.success('Gravação concluída e salva neste navegador. Baixe os arquivos abaixo.')
+      } else {
+        const savedList = outcome.saved.length
+          ? `Salvos: ${outcome.saved.join(', ')}.`
+          : 'Nenhum formato foi salvo.'
+        toast.error(
+          `Falha ao salvar ${outcome.failed.map((f) => f.aspect).join(' e ')}. ${savedList} O que foi salvo permanece disponível neste navegador.`,
         )
-        setProject(updated)
-      } else if (project) {
-        await studioService.updateProject(project.id, { status: 'gravado' })
       }
-      toast.success('Gravação concluída. Baixe os arquivos abaixo.')
     } catch (error) {
+      dispatchFinalization({
+        type: 'ASPECT_FAILED',
+        aspect: '16:9',
+        stage: 'finalizing',
+        message: (error as Error)?.message || 'Falha ao finalizar a gravação.',
+      })
       toast.error((error as Error)?.message || 'Falha ao finalizar a gravação.')
     } finally {
       setBusy(false)
@@ -430,7 +534,7 @@ const Estudio = () => {
           <Button
             variant="ghost"
             size="icon"
-            onClick={() => navigate('/biblioteca')}
+            onClick={() => attemptNavigation('/biblioteca')}
             aria-label="Voltar"
           >
             <ArrowLeft className="h-4 w-4" />
@@ -589,11 +693,20 @@ const Estudio = () => {
                   ? 'gravando 16:9 + 9:16'
                   : recorder.status === 'paused'
                     ? 'pausado'
-                    : recorder.status === 'processing'
-                      ? 'finalizando…'
-                      : 'pronto para gravar'}
+                    : 'pronto para gravar'}
               </span>
             </div>
+
+            <RecordingStatusBadge
+              phase={finalization.phase}
+              saved={finalization.saved}
+              failed={finalization.failed}
+              onDiscardFailure={() => {
+                dispatchFinalization({ type: 'RESET' })
+                setGuardBypass(false)
+              }}
+              onRetry={() => void finishRecording()}
+            />
 
             {media.status.microphone === 'granted' ? (
               <div className="ml-auto flex items-center gap-2">
@@ -1166,6 +1279,19 @@ const Estudio = () => {
           ) : null}
         </aside>
       </div>
+
+      {exitDialogOpen ? (
+        <ExitConfirmDialog
+          open
+          mode={
+            finalization.phase === 'finalizing' || finalization.phase === 'saving'
+              ? 'finalizing'
+              : 'recording'
+          }
+          onConfirmExit={forceExit}
+          onCancel={guard.cancel}
+        />
+      ) : null}
     </div>
   )
 }

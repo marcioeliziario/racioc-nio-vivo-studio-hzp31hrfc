@@ -1,4 +1,10 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import {
+  Navigate,
+  Route,
+  RouterProvider,
+  createBrowserRouter,
+  createRoutesFromElements,
+} from 'react-router-dom'
 import { Toaster } from '@/components/ui/toaster'
 import { Toaster as Sonner } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -28,33 +34,43 @@ const RequireAuth = ({ children }: { children: React.ReactNode }) => {
   return <>{children}</>
 }
 
+/**
+ * Data router (createBrowserRouter) — necessário para o useBlocker do Estúdio
+ * (guarda de navegação durante a gravação, P-15.1).
+ * Os Toaster/Sonner ficam fora das rotas para que os toasts do Login (sonner)
+ * e do Estúdio continuem funcionando em qualquer tela.
+ */
+const router = createBrowserRouter(
+  createRoutesFromElements(
+    <>
+      <Route path="/entrar" element={<Login />} />
+      <Route path="/confirm-password-reset" element={<ConfirmPasswordReset />} />
+      <Route
+        element={
+          <RequireAuth>
+            <AppShell />
+          </RequireAuth>
+        }
+      >
+        <Route path="/" element={<Navigate to="/biblioteca" replace />} />
+        <Route path="/biblioteca" element={<Biblioteca />} />
+        <Route path="/estudio/:projectId" element={<Estudio />} />
+        <Route path="/configuracoes" element={<Configuracoes />} />
+        <Route path="/controle" element={<Controle />} />
+      </Route>
+      <Route path="*" element={<NotFound />} />
+    </>,
+  ),
+)
+
 const App = () => (
-  <BrowserRouter>
-    <TooltipProvider>
-      <Toaster />
-      <Sonner />
-      <AuthProvider>
-        <Routes>
-          <Route path="/entrar" element={<Login />} />
-          <Route path="/confirm-password-reset" element={<ConfirmPasswordReset />} />
-          <Route
-            element={
-              <RequireAuth>
-                <AppShell />
-              </RequireAuth>
-            }
-          >
-            <Route path="/" element={<Navigate to="/biblioteca" replace />} />
-            <Route path="/biblioteca" element={<Biblioteca />} />
-            <Route path="/estudio/:projectId" element={<Estudio />} />
-            <Route path="/configuracoes" element={<Configuracoes />} />
-            <Route path="/controle" element={<Controle />} />
-          </Route>
-          <Route path="*" element={<NotFound />} />
-        </Routes>
-      </AuthProvider>
-    </TooltipProvider>
-  </BrowserRouter>
+  <TooltipProvider>
+    <Toaster />
+    <Sonner />
+    <AuthProvider>
+      <RouterProvider router={router} />
+    </AuthProvider>
+  </TooltipProvider>
 )
 
 export default App
