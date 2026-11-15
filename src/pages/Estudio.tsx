@@ -77,6 +77,7 @@ import {
   runFinalization,
   shouldBlockNavigation,
 } from '@/lib/studio/recordingFlow'
+import { shouldFailPersist } from '@/lib/studio/devFaults'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
@@ -410,6 +411,12 @@ const Estudio = () => {
           aspects: ['16:9', '9:16'],
           stopRecorders: () => recorder.stop(),
           persist: async (result) => {
+            // SIMULAÇÃO DEV-ONLY (validação do P-6.1): falha de persistência de
+            // UM formato, no MESMO estágio 'storage' de uma falha real. Em
+            // produção shouldFailPersist sempre devolve false.
+            if (shouldFailPersist(result.aspect)) {
+              throw new Error('Simulação dev-only: armazenamento local recusou o arquivo.')
+            }
             const filename = takeFilename(project?.title || 'aula', result.aspect, result.mimeType)
             const id = `${projectId}-${result.aspect.replace(':', 'x')}-${Date.now()}-${Math.random()
               .toString(36)

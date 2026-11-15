@@ -17,6 +17,7 @@ import type {
   RecorderStatus,
 } from '@/types/studio'
 import { pickMimeType } from '@/lib/studio/presets'
+import { shouldFailRecorder } from '@/lib/studio/devFaults'
 
 interface Slot {
   recorder: MediaRecorder
@@ -240,6 +241,14 @@ export const useStudioRecorder = ({
         const finish = () => {
           if (slot.stopped) return
           slot.stopped = true
+          // SIMULAÇÃO DEV-ONLY (validação do P-6.1): marca o slot como falho
+          // ANTES de calcular o resultado — o null segue o MESMO caminho de
+          // uma falha real. Em produção shouldFailRecorder sempre devolve false.
+          if (shouldFailRecorder(aspect)) {
+            slot.errored = true
+            slot.chunks = []
+            setAspectPhase(aspect, 'failed', 'Simulação dev-only: gravador deste formato falhou.')
+          }
           const paused = slot.pausedAt ? performance.now() - slot.pausedAt : 0
           slot.durationMs = Math.max(
             0,

@@ -41,6 +41,7 @@ const makeDeps = (options?: {
   stopResults?: (RecordingResult | null)[]
   stopError?: Error
   persistError?: Error
+  persistErrorAspect?: AspectKey
 }) => {
   const dispatch = vi.fn<(action: FinalizationAction) => void>()
   const stopRecorders = vi
@@ -58,6 +59,24 @@ const makeDeps = (options?: {
         throw options.persistError
     })
   return { dispatch, stopRecorders, persist }
+}
+
+/**
+ * Réplica dev-only do gate de simulação (validação do P-6.1).
+ * Espelha a lógica de src/lib/studio/devFaults.ts sem depender do
+ * import.meta.env.DEV (que vale false no ambiente de teste).
+ */
+const simulateRecorderFault = (aspect: AspectKey, faults: string): boolean => {
+  const tokens = faults.split(',').map((t) => t.trim().toLowerCase())
+  if (tokens.includes('all')) return true
+  if (aspect === '16:9') return tokens.includes('h')
+  return tokens.includes('v')
+}
+
+const simulatePersistFault = (aspect: AspectKey, faults: string): boolean => {
+  const tokens = faults.split(',').map((t) => t.trim().toLowerCase())
+  if (aspect === '16:9') return tokens.includes('ph')
+  return tokens.includes('pv')
 }
 
 describe('P-6.1 — finalização segura por formato', () => {
@@ -80,7 +99,7 @@ describe('P-6.1 — finalização segura por formato', () => {
     expect(shouldBlockNavigation(finalState.phase)).toBe(false)
   })
 
-  it('(b) falha do gravador HORIZONTAL: fase terminal "save-failed" e nenhum formato salvo', async () => {
+  it('(b) falha do gravador HORIZONTAL: 9:16 preservado, conclusão PARCIAL, nunca "saved"', async () => {
     const deps = makeDeps({
       stopResults: [null, makeResult('9:16')],
     })
@@ -89,17 +108,20 @@ describe('P-6.1 — finalização segura por formato', () => {
       deps.dispatch,
     )
 
-    expect(outcome.saved).toEqual([])
+    // o formato saudável (9:16) é preservado; só o 16:9 falha
+    expect(outcome.saved).toEqual(['9:16'])
     expect(outcome.failed).toHaveLength(1)
     expect(outcome.failed[0].aspect).toBe('16:9')
     const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
-    // falha isolada do 16:9 NUNCA contamina o 9:16 nem deixa fase presa
-    expect(['save-failed', 'partial']).toContain(finalState.phase)
+    // P-6.1: um formato salvo + outro falho = conclusão PARCIAL (nunca 'saved')
+    expect(finalState.phase).toBe('partial')
+    expect(finalState.saved).toEqual(['9:16'])
     expect(finalState.phase).not.toBe('finalizing')
     expect(finalState.phase).not.toBe('saved')
+    expect(shouldBlockNavigation(finalState.phase)).toBe(true)
   })
 
-  it('(c) falha do gravador VERTICAL: fase terminal "save-failed" e nenhum formato salvo', async () => {
+  it('(c) falha do gravador VERTICAL: 16:9 preservado, conclusão PARCIAL, nunca "saved"', async () => {
     const deps = makeDeps({
       stopResults: [makeResult('16:9'), null],
     })
@@ -108,12 +130,16 @@ describe('P-6.1 — finalização segura por formato', () => {
       deps.dispatch,
     )
 
-    expect(outcome.saved).toEqual([])
+    // o formato saudável (16:9) é preservado; só o 9:16 falha
+    expect(outcome.saved).toEqual(['16:9'])
     expect(outcome.failed).toHaveLength(1)
     expect(outcome.failed[0].aspect).toBe('9:16')
     const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
-    expect(['save-failed', 'partial']).toContain(finalState.phase)
+    expect(finalState.phase).toBe('partial')
+    expect(finalState.saved).toEqual(['16:9'])
     expect(finalState.phase).not.toBe('finalizing')
+    expect(finalState.phase).not.toBe('saved')
+    expect(shouldBlockNavigation(finalState.phase)).toBe(true)
   })
 
   it('(d) falha de ARMAZENAMENTO de um formato: estágio "storage", o outro formato é salvo', async () => {
@@ -180,5 +206,86 @@ describe('P-6.1 — finalização segura por formato', () => {
     ])
     expect(partial.phase).toBe('partial')
     expect(shouldBlockNavigation(partial.phase)).toBe(true)
+  })
+})
+
+describe('P-6.1 — gate de simulação dev-only (réplica da lógica de devFaults.ts)', () => {
+  it('(g) token "h" falha SÓ o gravador horizontal; vertical e persistência intactos', () => {
+    expect(simulateRecorderFault('16:9', 'h')).toBe(true)
+    expect(simulateRecorderFault('9:16', 'h')).toBe(false)
+    expect(simulatePersistFault('16:9', 'h')).toBe(false)
+    expect(simulatePersistFault('9:16', 'h')).toBe(false)
+  })
+
+  it('(g) token "v" falha SÓ o gravador vertical; horizontal e persistência intactos', () => {
+    expect(simulateRecorderFault('9:16', 'v')).toBe(true)
+    expect(simulateRecorderFault('16:9', 'v')).toBe(false)
+    expect(simulatePersistFault('16:9', 'v')).toBe(false)
+    expect(simulatePersistFault('9:16', 'v')).toBe(false)
+  })
+
+  it('(g) tokens "ph"/"pv" falham SÓ a persistência do formato alvo, sem tocar o gravador', () => {
+    expect(simulatePersistFault('16:9', 'ph')).toBe(true)
+    expect(simulatePersistFault('9:16', 'ph')).toBe(false)
+    expect(simulatePersistFault('9:16', 'pv')).toBe(true)
+    expect(simulatePersistFault('16:9', 'pv')).toBe(false)
+    expect(simulateRecorderFault('16:9', 'ph')).toBe(false)
+    expect(simulateRecorderFault('9:16', 'pv')).toBe(false)
+  })
+
+  it('(g) token "all" falha os DOIS gravadores; persistência nunca é afetada por "all"', () => {
+    expect(simulateRecorderFault('16:9', 'all')).toBe(true)
+    expect(simulateRecorderFault('9:16', 'all')).toBe(true)
+    expect(simulatePersistFault('16:9', 'all')).toBe(false)
+    expect(simulatePersistFault('9:16', 'all')).toBe(false)
+  })
+
+  it('(g) sem flag (produção / dev limpo): nenhuma falha simulada em nenhum caminho', () => {
+    for (const raw of ['', 'x', 'limpar', 'PH', 'H,v']) {
+      expect(simulateRecorderFault('16:9', raw)).toBe(raw.toLowerCase().includes('h'))
+      expect(simulateRecorderFault('9:16', raw)).toBe(raw.toLowerCase().includes('v'))
+    }
+    // a flag vazia/ausente não falha nada
+    expect(simulateRecorderFault('16:9', '')).toBe(false)
+    expect(simulateRecorderFault('9:16', '')).toBe(false)
+    expect(simulatePersistFault('16:9', '')).toBe(false)
+    expect(simulatePersistFault('9:16', '')).toBe(false)
+  })
+
+  it('(h) falha simulada de persistência do vertical preserva o horizontal e termina em "partial"', async () => {
+    // equivale ao cenário real com persistError em 9:16 — o caminho que o gate
+    // shouldFailPersist('9:16') produz no Estudio
+    const deps = makeDeps({
+      stopResults: [makeResult('16:9'), makeResult('9:16')],
+      persistError: new Error('Simulação dev-only: armazenamento local recusou o arquivo.'),
+      persistErrorAspect: '9:16',
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+    expect(outcome.saved).toEqual(['16:9'])
+    expect(outcome.failed[0]).toMatchObject({ aspect: '9:16', stage: 'storage' })
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    expect(finalState.phase).toBe('partial')
+    expect(finalState.saved).toEqual(['16:9'])
+    expect(shouldBlockNavigation(finalState.phase)).toBe(true)
+  })
+
+  it('(h) falha simulada de persistência do horizontal preserva o vertical e termina em "partial"', async () => {
+    const deps = makeDeps({
+      stopResults: [makeResult('16:9'), makeResult('9:16')],
+      persistError: new Error('Simulação dev-only: armazenamento local recusou o arquivo.'),
+      persistErrorAspect: '16:9',
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+    expect(outcome.saved).toEqual(['9:16'])
+    expect(outcome.failed[0]).toMatchObject({ aspect: '16:9', stage: 'storage' })
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    expect(finalState.phase).toBe('partial')
+    expect(shouldBlockNavigation(finalState.phase)).toBe(true)
   })
 })
