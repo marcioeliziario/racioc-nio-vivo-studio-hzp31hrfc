@@ -1,9 +1,9 @@
 import { CheckCircle2, Loader2, Save, XCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { AspectKey } from '@/types/studio'
-import type { AspectProgress, FailureStage, FinalizationPhase } from '@/lib/studio/recordingFlow'
+import type { AspectFailure, FailureStage, FinalizationPhase } from '@/lib/studio/recordingFlow'
 
-const stageMessage = (stage?: FailureStage): string => {
+const stageMessage = (stage: FailureStage): string => {
   switch (stage) {
     case 'recording':
       return 'A gravação deste formato foi interrompida — nenhum vídeo foi produzido.'
@@ -11,8 +11,6 @@ const stageMessage = (stage?: FailureStage): string => {
       return 'Não foi possível finalizar este formato — o vídeo pode estar incompleto.'
     case 'storage':
       return 'O vídeo foi gerado, mas não foi possível salvar no armazenamento do navegador.'
-    default:
-      return 'Falha ao salvar este formato.'
   }
 }
 
@@ -26,29 +24,29 @@ const phaseLabel = (phase: FinalizationPhase): string => {
       return 'Salvando'
     case 'saved':
       return 'Salvo localmente'
-    case 'failed':
+    case 'save-failed':
       return 'Falha ao salvar'
     default:
-      return ''
+      return 'Pronto para gravar'
   }
 }
 
-const AspectRow = ({ progress }: { progress: AspectProgress }) => (
+const aspectLabel = (aspect: AspectKey): string =>
+  aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'
+
+const AspectRow = ({ aspect, failure }: { aspect: AspectKey; failure?: AspectFailure }) => (
   <li className="flex items-start gap-2 py-1">
-    {progress.phase === 'saved' ? (
-      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-    ) : progress.phase === 'failed' ? (
+    {failure ? (
       <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
     ) : (
-      <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-brand-gold" />
+      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
     )}
     <div className="min-w-0">
       <p className="text-xs font-medium">
-        {progress.aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'}:{' '}
-        {phaseLabel(progress.phase) || 'Em andamento'}
+        {aspectLabel(aspect)}: {failure ? 'Falha ao salvar' : 'Salvo localmente'}
       </p>
-      {progress.error ? (
-        <p className="text-[11px] leading-relaxed text-destructive">{progress.error}</p>
+      {failure ? (
+        <p className="text-[11px] leading-relaxed text-destructive">{failure.message}</p>
       ) : null}
     </div>
   </li>
@@ -56,9 +54,14 @@ const AspectRow = ({ progress }: { progress: AspectProgress }) => (
 
 interface RecordingStatusBadgeProps {
   phase: FinalizationPhase
-  aspects: Record<AspectKey, AspectProgress>
+  saved: AspectKey[]
+  failed: AspectFailure[]
   elapsed?: number
   className?: string
+  /** descarta o estado de falha e volta ao repouso (decisão do usuário) */
+  onDiscardFailure?: () => void
+  /** tenta finalizar/salvar novamente */
+  onRetry?: () => void
 }
 
 /**
@@ -67,17 +70,20 @@ interface RecordingStatusBadgeProps {
  */
 export const RecordingStatusBadge = ({
   phase,
-  aspects,
+  saved,
+  failed,
   elapsed,
   className,
+  onDiscardFailure,
+  onRetry,
 }: RecordingStatusBadgeProps) => {
   if (phase === 'idle') return null
-  const showAspects = phase === 'saving' || phase === 'saved' || phase === 'failed'
+  const showAspects = phase === 'saving' || phase === 'saved' || phase === 'save-failed'
   return (
     <div
       className={cn(
         'rounded-lg border px-3 py-2',
-        phase === 'failed'
+        phase === 'save-failed'
           ? 'border-destructive/40 bg-destructive/5'
           : phase === 'saved'
             ? 'border-emerald-500/40 bg-emerald-50'
@@ -88,7 +94,7 @@ export const RecordingStatusBadge = ({
       <div className="flex items-center gap-2">
         {phase === 'saved' ? (
           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-        ) : phase === 'failed' ? (
+        ) : phase === 'save-failed' ? (
           <XCircle className="h-4 w-4 text-destructive" />
         ) : phase === 'saving' ? (
           <Save className="h-4 w-4 animate-pulse text-brand-gold" />
@@ -102,20 +108,45 @@ export const RecordingStatusBadge = ({
           </span>
         ) : null}
       </div>
-      {showAspects && Object.keys(aspects).length ? (
+      {showAspects && (saved.length || failed.length) ? (
         <ul className="mt-1.5 border-t border-border/60 pt-1.5">
-          {Object.values(aspects).map((progress) => (
-            <AspectRow key={progress.aspect} progress={progress} />
+          {saved.map((aspect) => (
+            <AspectRow key={`saved-${aspect}`} aspect={aspect} />
+          ))}
+          {failed.map((failure) => (
+            <AspectRow key={`failed-${failure.aspect}`} aspect={failure.aspect} failure={failure} />
           ))}
         </ul>
       ) : null}
-      {phase === 'failed' ? (
-        <p className="mt-1.5 border-t border-border/60 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-          {Object.values(aspects).filter((a) => a.phase === 'saved').length
-            ? 'Os formatos salvos continuam disponíveis neste navegador.'
-            : ''}{' '}
-          Você pode tentar novamente ou sair — o que foi salvo não será apagado.
-        </p>
+      {phase === 'save-failed' ? (
+        <div className="mt-1.5 border-t border-border/60 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
+          <p>
+            {saved.length ? 'Os formatos salvos continuam disponíveis neste navegador. ' : ''}
+            Você pode tentar novamente ou sair — o que foi salvo não será apagado.
+          </p>
+          {onRetry || onDiscardFailure ? (
+            <div className="mt-1.5 flex gap-2">
+              {onRetry ? (
+                <button
+                  type="button"
+                  onClick={onRetry}
+                  className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-secondary"
+                >
+                  Tentar salvar novamente
+                </button>
+              ) : null}
+              {onDiscardFailure ? (
+                <button
+                  type="button"
+                  onClick={onDiscardFailure}
+                  className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
+                >
+                  Descartar aviso
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )
