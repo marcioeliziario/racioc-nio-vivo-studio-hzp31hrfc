@@ -13,7 +13,7 @@ import {
   finalizationReducer,
   runFinalization,
   shouldBlockNavigation,
-  type RecordingOutcome,
+  type FinalizationOutcome,
 } from '@/lib/studio/recordingFlow'
 import type { RecordingResult } from '@/types/studio'
 
@@ -65,14 +65,14 @@ describe('finalizationReducer', () => {
     state = finalizationReducer(state, {
       type: 'ASPECT_FAILED',
       aspect: '9:16',
-      stage: 'saving',
+      stage: 'storage',
       message: 'Cota do IndexedDB esgotada.',
     })
     expect(state.phase).toBe('save-failed')
     expect(state.saved).toEqual(['16:9'])
     expect(state.failed).toHaveLength(1)
     expect(state.failed[0].aspect).toBe('9:16')
-    expect(state.failed[0].stage).toBe('saving')
+    expect(state.failed[0].stage).toBe('storage')
     // continua bloqueado: há dados só em memória
     expect(shouldBlockNavigation(state.phase)).toBe(true)
   })
@@ -89,7 +89,7 @@ describe('runFinalization — orquestração', () => {
     expect(outcome).toEqual({
       saved: ['16:9', '9:16'],
       failed: [],
-    } satisfies Pick<RecordingOutcome, 'saved' | 'failed'>)
+    } satisfies Pick<FinalizationOutcome, 'saved' | 'failed'>)
     const phases = dispatch.mock.calls.map((c) => c[0].type)
     expect(phases).toContain('FINALIZING')
     expect(phases).toContain('ASPECT_SAVING')
@@ -121,11 +121,11 @@ describe('runFinalization — orquestração', () => {
     const outcome = await runFinalization({ stopRecorders, persist }, dispatch)
     expect(outcome.saved).toEqual(['9:16'])
     expect(outcome.failed).toHaveLength(1)
-    expect(outcome.failed[0].stage).toBe('saving')
+    expect(outcome.failed[0].stage).toBe('storage')
     expect(outcome.failed[0].message).toContain('Cota estourada')
     const failed = dispatch.mock.calls.map((c) => c[0]).find((a) => a.type === 'ASPECT_FAILED')
-    expect(failed).toMatchObject({ aspect: '16:9', stage: 'saving' })
-expect(dispatch.mock.calls.map((c) => c[0].type)).not.toContain('COMPLETED')
+    expect(failed).toMatchObject({ aspect: '16:9', stage: 'storage' })
+    expect(dispatch.mock.calls.map((c) => c[0].type)).not.toContain('COMPLETED')
   })
 
   it('nunca despacha COMPLETED quando há qualquer falha', async () => {

@@ -138,12 +138,15 @@ const Estudio = () => {
   const guard = useNavigationGuard(blockActive)
   const exitDialogOpen = guard.pending
 
-  /** Navegação interna iniciada dentro da página: passa pelo diálogo quando bloqueada */
+  /**
+   * Navegação interna iniciada dentro da página. Não consulta o guard
+   * manualmente: o useBlocker do useNavigationGuard intercepta qualquer
+   * navegação (interna ou externa) quando o bloqueio está ativo e o
+   * diálogo de confirmação abre via guard.pending.
+   */
   const attemptNavigation = (to: string) => {
-    if (guard.wouldBlock()) {
-      guard.intercept()
-      return
-    }
+    // Deixa o useBlocker do guard decidir: quando o bloqueio está ativo,
+    // ele segura a navegação e o diálogo de confirmação abre (guard.pending).
     navigate(to)
   }
 

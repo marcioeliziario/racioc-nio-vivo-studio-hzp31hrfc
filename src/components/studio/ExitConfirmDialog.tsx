@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button'
 interface ExitConfirmDialogProps {
   open: boolean
   /** O que está em risco: gravação em andamento ou finalização/salvamento */
-  risk: 'recording' | 'finalizing'
+  mode: 'recording' | 'finalizing'
   onConfirmExit: () => void
   onCancel: () => void
 }
@@ -21,17 +21,17 @@ interface ExitConfirmDialogProps {
  * Diálogo de confirmação de saída do Estúdio (P-15.1).
  * Explica claramente o risco de perder a gravação antes de permitir navegar.
  */
-const ExitConfirmDialog = ({ open, risk, onConfirmExit, onCancel }: ExitConfirmDialogProps) => (
+const ExitConfirmDialog = ({ open, mode, onConfirmExit, onCancel }: ExitConfirmDialogProps) => (
   <Dialog open={open} onOpenChange={(next) => (next ? undefined : onCancel())}>
     <DialogContent className="sm:max-w-md" onInteractOutside={(e) => e.preventDefault()}>
       <DialogHeader>
         <DialogTitle className="flex items-center gap-2">
           <TriangleAlert className="h-5 w-5 text-amber-500" />
-          {risk === 'recording' ? 'Sair durante a gravação?' : 'Sair durante a finalização?'}
+          {mode === 'recording' ? 'Sair durante a gravação?' : 'Sair durante a finalização?'}
         </DialogTitle>
         <DialogDescription asChild>
           <div className="space-y-2 text-sm leading-relaxed">
-            {risk === 'recording' ? (
+            {mode === 'recording' ? (
               <>
                 <p>
                   Há uma <strong>gravação em andamento</strong>. Se você sair agora, os vídeos 16:9
@@ -46,8 +46,8 @@ const ExitConfirmDialog = ({ open, risk, onConfirmExit, onCancel }: ExitConfirmD
               <>
                 <p>
                   A gravação parou, mas os arquivos{' '}
-                  <strong>ainda estão sendo finalizados e salvos</strong> neste navegador. Sair
-                  agora pode <strong>perder o que já foi capturado</strong>.
+                  <strong>ainda estão sendo finalizados e o salvamento está em andamento</strong>{' '}
+                  neste navegador. Sair agora pode <strong>perder o que já foi capturado</strong>.
                 </p>
                 <p>Aguarde a mensagem “Salvo localmente” antes de sair.</p>
               </>

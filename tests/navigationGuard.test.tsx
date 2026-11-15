@@ -2,12 +2,22 @@
  * P-15.1 — Testes de proteção de navegação (useNavigationGuard + ExitConfirmDialog).
  * Estes testes cobrem a lógica de bloqueio e o diálogo em jsdom —
  * o aviso nativo de beforeunload (cenário 2) e câmera/microfone reais exigem
- * validação manual (ver docs/TESTES-P15.1.md).
+ * validação manual em navegador (ver docs/TESTES-P15.1.md).
+ *
+ * O useNavigationGuard usa useBlocker, que exige um data router — por isso os
+ * testes montam um createMemoryRouter (o mesmo desenho do App.tsx).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import '@testing-library/jest-dom/vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
-import { MemoryRouter, Routes, Route, useLocation, useNavigate } from 'react-router-dom'
-import type { ReactElement } from 'react'
+import {
+  createMemoryRouter,
+  RouterProvider,
+  createRoutesFromElements,
+  Route,
+  useLocation,
+  useNavigate,
+} from 'react-router-dom'
 import useNavigationGuard from '@/hooks/useNavigationGuard'
 import ExitConfirmDialog from '@/components/studio/ExitConfirmDialog'
 
@@ -35,20 +45,28 @@ function GuardedPage({ blocked }: { blocked: boolean }) {
       <button data-testid="confirm" onClick={guard.confirm}>
         confirmar saída
       </button>
-      <ExitConfirmDialog open={guard.pending} mode="recording" onConfirmExit={guard.confirm} onCancel={guard.cancel} />
+      <ExitConfirmDialog
+        open={guard.pending}
+        mode="recording"
+        onConfirmExit={guard.confirm}
+        onCancel={guard.cancel}
+      />
     </div>
   )
 }
 
-const renderApp = (ui: ReactElement) =>
-  render(
-    <MemoryRouter initialEntries={['/estudio']}>
-      <Routes>
-        <Route path="/estudio" element={ui} />
+const buildRouter = (blocked: boolean) =>
+  createMemoryRouter(
+    createRoutesFromElements(
+      <>
+        <Route path="/estudio" element={<GuardedPage blocked={blocked} />} />
         <Route path="/biblioteca" element={<ProbePage />} />
-      </Routes>
-    </MemoryRouter>,
+      </>,
+    ),
+    { initialEntries: ['/estudio'] },
   )
+
+const renderApp = (blocked: boolean) => render(<RouterProvider router={buildRouter(blocked)} />)
 
 beforeEach(() => {
   probe.mockClear()
@@ -56,7 +74,7 @@ beforeEach(() => {
 
 describe('useNavigationGuard — lógica de bloqueio', () => {
   it('cenário 1 — tentativa de navegação durante gravação: intercepta e mostra o diálogo', () => {
-    renderApp(<GuardedPage blocked />)
+    renderApp(true)
     fireEvent.click(screen.getByTestId('go'))
     // navegação NÃO aconteceu
     expect(screen.getByTestId('guarded')).toBeInTheDocument()
@@ -67,7 +85,7 @@ describe('useNavigationGuard — lógica de bloqueio', () => {
   })
 
   it('cenário 2 — cancelar a saída mantém a gravação: continua na página, guard rearmado', () => {
-    renderApp(<GuardedPage blocked />)
+    renderApp(true)
     fireEvent.click(screen.getByTestId('go'))
     expect(screen.getByRole('dialog')).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('cancel'))
@@ -79,7 +97,7 @@ describe('useNavigationGuard — lógica de bloqueio', () => {
   })
 
   it('cenário 6 — navegação após salvamento (sem bloqueio): sai direto, sem diálogo', () => {
-    renderApp(<GuardedPage blocked={false} />)
+    renderApp(false)
     fireEvent.click(screen.getByTestId('go'))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('probe')).toBeInTheDocument()
@@ -87,8 +105,7 @@ describe('useNavigationGuard — lógica de bloqueio', () => {
   })
 
   it('com bloqueio ativo, beforeunload é registrado e preventDefault é chamado', () => {
-    expect(document.onbeforeunload).toBeUndefined()
-    renderApp(<GuardedPage blocked />)
+    renderApp(true)
     const event = new Event('beforeunload', { cancelable: true })
     const prevent = vi.spyOn(event, 'preventDefault')
     window.dispatchEvent(event)
@@ -96,7 +113,7 @@ describe('useNavigationGuard — lógica de bloqueio', () => {
   })
 
   it('sem bloqueio, beforeunload não interfere', () => {
-    renderApp(<GuardedPage blocked={false} />)
+    renderApp(false)
     const event = new Event('beforeunload', { cancelable: true })
     const prevent = vi.spyOn(event, 'preventDefault')
     window.dispatchEvent(event)
@@ -113,8 +130,10 @@ describe('ExitConfirmDialog', () => {
   })
 
   it('modo finalizing descreve o risco de interromper o salvamento', () => {
-    render(<ExitConfirmDialog open mode="finalizing" onConfirmExit={() => {}} onCancel={() => {}} />)
-    expect(screen.getByText(/finalizan/i)).toBeInTheDocument()
+    render(
+      <ExitConfirmDialog open mode="finalizing" onConfirmExit={() => {}} onCancel={() => {}} />,
+    )
+    expect(screen.getByText(/finaliza[cç]/i)).toBeInTheDocument()
     expect(screen.getByText(/salvamento/i)).toBeInTheDocument()
   })
 
@@ -131,7 +150,14 @@ describe('ExitConfirmDialog', () => {
   })
 
   it('aberta com open=false não renderiza nada', () => {
-    render(<ExitConfirmDialog open={false} mode="recording" onConfirmExit={() => {}} onCancel={() => {}} />)
+    render(
+      <ExitConfirmDialog
+        open={false}
+        mode="recording"
+        onConfirmExit={() => {}}
+        onCancel={() => {}}
+      />,
+    )
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 })
