@@ -176,3 +176,22 @@ export interface RecordingResult {
 }
 
 export type RecorderStatus = 'idle' | 'countdown' | 'recording' | 'paused' | 'processing'
+
+/** Estado de UM gravador (por formato) — P-6.1 */
+export type AspectRecorderPhase =
+  | 'idle' // não iniciado
+  | 'recording' // gravando
+  | 'paused' // pausado
+  | 'finalizing' // stop() em andamento, aguardando onstop
+  | 'failed' // o gravador produziu erro / não produziu dados
+  | 'done' // stop concluído, dados produzidos (antes da persistência)
+
+/** Estado visível de um formato durante a sessão de gravação — P-6.1 */
+export interface AspectStatus {
+  phase: AspectRecorderPhase
+  /** mensagem de erro específica (pt-BR) quando phase = 'failed' */
+  message?: string
+}
+
+export type AspectStatusMap = Partial<Record<AspectKey, AspectStatus>>
+>>>>>>>

@@ -1,15 +1,19 @@
 /**
- * Máquina de estados da finalização de gravação (P-15.1).
+ * Máquina de estados da finalização de gravação (P-15.1 + P-6.1).
  * PURA — sem DOM, sem MediaRecorder, sem React: só transições de estado,
  * para ser testável em unidade.
  *
- * Estados visuais: Gravando → Finalizando → Salvando → Salvo localmente | Falha ao salvar
+ * Estados visuais: Gravando → Finalizando → Salvando → Salvo localmente | Falha ao salvar | Parcial
  *
  * Requisito do usuário: "não considerar o recebimento do evento stop como
  * confirmação suficiente de persistência" — a fase só chega em 'saved'
  * depois de TODOS os formatos confirmados no IndexedDB (persist resolve).
+ *
+ * P-6.1: cada MediaRecorder (16:9 e 9:16) é acompanhado individualmente;
+ * a falha de um formato NUNCA descarta o arquivo do outro — uma finalização
+ * com um formato salvo e outro falho termina em 'partial', nunca em 'saved'.
  */
-import type { AspectKey, RecordingResult } from '@/types/studio'
+import type { AspectKey, AspectRecorderPhase, RecordingResult } from '@/types/studio'
 
 export type FinalizationPhase =
   | 'idle' // nada acontecendo
@@ -17,7 +21,8 @@ export type FinalizationPhase =
   | 'finalizing' // stop() dos gravadores em andamento
   | 'saving' // persistindo no IndexedDB
   | 'saved' // TODOS os formatos confirmados no armazenamento
-  | 'save-failed' // pelo menos um formato não foi salvo
+  | 'save-failed' // nenhum formato foi salvo
+  | 'partial' // P-6.1: pelo menos um formato salvo, mas não todos
 
 /**
  * Estágio da falha — diferencia:
@@ -48,6 +53,8 @@ export type FinalizationAction =
   | { type: 'ASPECT_SAVED'; aspect: AspectKey }
   | { type: 'ASPECT_FAILED'; aspect: AspectKey; stage: FailureStage; message: string }
   | { type: 'COMPLETED' }
+  | { type: 'PARTIAL' }
+  | { type: 'SAVE_FAILED' }
   | { type: 'RESET' }
 
 export const finalizationInitial: FinalizationState = {
@@ -72,15 +79,20 @@ export const finalizationReducer = (
     case 'ASPECT_FAILED':
       return {
         ...state,
-        phase: 'save-failed',
         failed: [
           ...state.failed,
           { aspect: action.aspect, stage: action.stage, message: action.message },
         ],
       }
     case 'COMPLETED':
-      // só chega aqui quando NENHUM formato falhou e todos foram persistidos
+      // P-6.1: conclusão completa SOMENTE quando nenhum formato falhou
       return { ...state, phase: 'saved' }
+    case 'PARTIAL':
+      // P-6.1: um formato salvo + outro falho = conclusão PARCIAL (nunca 'saved')
+      return { ...state, phase: 'partial' }
+    case 'SAVE_FAILED':
+      // nenhum formato foi salvo
+      return { ...state, phase: 'save-failed' }
     case 'RESET':
       return finalizationInitial
   }
@@ -88,12 +100,16 @@ export const finalizationReducer = (
 
 /**
  * Decide se a navegação deve estar bloqueada.
- * Bloqueia: gravando, finalizando, salvando — e também 'save-failed',
- * porque nessa fase ainda há dados somente em memória que morreriam com a aba.
+ * Bloqueia: gravando, finalizando, salvando — e também 'save-failed' e 'partial',
+ * porque nessas fases ainda pode haver dados somente em memória.
  * Libera: 'saved' (persistência confirmada) e 'idle'.
  */
 export const shouldBlockNavigation = (phase: FinalizationPhase): boolean =>
-  phase === 'recording' || phase === 'finalizing' || phase === 'saving' || phase === 'save-failed'
+  phase === 'recording' ||
+  phase === 'finalizing' ||
+  phase === 'saving' ||
+  phase === 'save-failed' ||
+  phase === 'partial'
 
 /**
  * A gravação está em risco imediato de perda por saída?
@@ -115,8 +131,28 @@ export const uiLabelFor = (phase: FinalizationPhase): string => {
       return 'Salvo localmente'
     case 'save-failed':
       return 'Falha ao salvar'
+    case 'partial':
+      return 'Concluído parcialmente'
     default:
       return 'Pronto para gravar'
+  }
+}
+
+/** Rotula UM formato a partir da fase do seu gravador (P-6.1, pt-BR) */
+export const aspectStatusLabel = (status: AspectRecorderPhase): string => {
+  switch (status) {
+    case 'recording':
+      return 'Gravando'
+    case 'paused':
+      return 'Pausado'
+    case 'finalizing':
+      return 'Finalizando'
+    case 'done':
+      return 'Gravado'
+    case 'failed':
+      return 'Falhou'
+    default:
+      return 'Preparando'
   }
 }
 
@@ -183,6 +219,7 @@ export const runFinalization = async (
     dispatch({ type: 'ASPECT_SAVING', aspect })
     try {
       await deps.persist(result)
+      // persist confirmou: o take já está no IndexedDB (lido de volta na confirmação)
       dispatch({ type: 'ASPECT_SAVED', aspect })
       saved.push(aspect)
     } catch (error) {
@@ -192,10 +229,14 @@ export const runFinalization = async (
     }
   }
 
-  // Confirmação de persistência: só 'saved' quando TODOS os formatos
-  // pedidos foram gravados no IndexedDB — o evento stop, sozinho, não basta.
+  // P-6.1: completa (COMPLETED) apenas quando NENHUM formato falhou e TODOS
+  // foram persistidos. Um formato salvo + outro falho = conclusão PARCIAL.
   if (failed.length === 0 && saved.length === deps.aspects.length) {
     dispatch({ type: 'COMPLETED' })
+  } else if (saved.length > 0) {
+    dispatch({ type: 'PARTIAL' })
+  } else {
+    dispatch({ type: 'SAVE_FAILED' })
   }
 
   return { saved, failed }

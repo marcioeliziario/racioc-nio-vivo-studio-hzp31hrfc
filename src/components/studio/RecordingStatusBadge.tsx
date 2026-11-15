@@ -1,155 +1,138 @@
-import { CheckCircle2, Loader2, Save, XCircle } from 'lucide-react'
+/**
+ * Indicadores de estado da gravação.
+ * - RecordingStatusBadge: estado global da finalização (uma linha).
+ * - AspectStatusBadges: estado INDEPENDENTE de cada gravador (P-6.1) —
+ *   16:9 e 9:16 com fase e mensagem de erro próprias, em pt-BR.
+ */
+import { Camera, CircleAlert, Check, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
-import type { AspectKey } from '@/types/studio'
-import type { AspectFailure, FailureStage, FinalizationPhase } from '@/lib/studio/recordingFlow'
-
-const stageMessage = (stage: FailureStage): string => {
-  switch (stage) {
-    case 'recording':
-      return 'A gravação deste formato foi interrompida — nenhum vídeo foi produzido.'
-    case 'finalizing':
-      return 'Não foi possível finalizar este formato — o vídeo pode estar incompleto.'
-    case 'storage':
-      return 'O vídeo foi gerado, mas não foi possível salvar no armazenamento do navegador.'
-  }
-}
-
-const phaseLabel = (phase: FinalizationPhase): string => {
-  switch (phase) {
-    case 'recording':
-      return 'Gravando'
-    case 'finalizing':
-      return 'Finalizando'
-    case 'saving':
-      return 'Salvando'
-    case 'saved':
-      return 'Salvo localmente'
-    case 'save-failed':
-      return 'Falha ao salvar'
-    default:
-      return 'Pronto para gravar'
-  }
-}
-
-const aspectLabel = (aspect: AspectKey): string =>
-  aspect === '16:9' ? 'Horizontal 16:9' : 'Vertical 9:16'
-
-const AspectRow = ({ aspect, failure }: { aspect: AspectKey; failure?: AspectFailure }) => (
-  <li className="flex items-start gap-2 py-1">
-    {failure ? (
-      <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
-    ) : (
-      <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-    )}
-    <div className="min-w-0">
-      <p className="text-xs font-medium">
-        {aspectLabel(aspect)}: {failure ? 'Falha ao salvar' : 'Salvo localmente'}
-      </p>
-      {failure ? (
-        <p className="text-[11px] leading-relaxed text-destructive">{failure.message}</p>
-      ) : null}
-    </div>
-  </li>
-)
+import type { AspectKey, AspectStatusMap, RecordingResult } from '@/types/studio'
+import { aspectStatusLabel, uiLabelFor, type FinalizationState } from '@/lib/studio/recordingFlow'
 
 interface RecordingStatusBadgeProps {
-  phase: FinalizationPhase
-  saved: AspectKey[]
-  failed: AspectFailure[]
+  state: FinalizationState
+  /** tempo decorrido da gravação em ms */
   elapsed?: number
-  className?: string
-  /** descarta o estado de falha e volta ao repouso (decisão do usuário) */
-  onDiscardFailure?: () => void
-  /** tenta finalizar/salvar novamente */
-  onRetry?: () => void
 }
 
-/**
- * Indicador discreto de estado da gravação (P-15.1, requisito 4).
- * Estados: Gravando, Finalizando, Salvando, Salvo localmente, Falha ao salvar.
- */
-export const RecordingStatusBadge = ({
-  phase,
-  saved,
-  failed,
-  elapsed,
-  className,
-  onDiscardFailure,
-  onRetry,
-}: RecordingStatusBadgeProps) => {
-  if (phase === 'idle') return null
-  const showAspects = phase === 'saving' || phase === 'saved' || phase === 'save-failed'
+const formatElapsed = (ms: number): string => {
+  const total = Math.floor(ms / 1000)
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+const PHASE_STYLES: Record<string, string> = {
+  recording: 'bg-red-500/15 text-red-600 border-red-500/30',
+  finalizing: 'bg-amber-500/15 text-amber-600 border-amber-500/30',
+  saving: 'bg-blue-500/15 text-blue-600 border-blue-500/30',
+  saved: 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30',
+  'save-failed': 'bg-red-500/15 text-red-600 border-red-500/30',
+  partial: 'bg-amber-500/15 text-amber-600 border-amber-500/30',
+  idle: 'bg-muted text-muted-foreground border-border',
+}
+
+const PHASE_ICONS: Record<string, typeof Check> = {
+  recording: Camera,
+  finalizing: Loader2,
+  saving: Loader2,
+  saved: Check,
+  'save-failed': CircleAlert,
+  partial: CircleAlert,
+}
+
+/** Badge do estado global (finalização) */
+const RecordingStatusBadge = ({ state, elapsed = 0 }: RecordingStatusBadgeProps) => {
+  const Icon = PHASE_ICONS[state.phase] ?? CircleAlert
+  const busy = state.phase === 'finalizing' || state.phase === 'saving'
   return (
-    <div
-      className={cn(
-        'rounded-lg border px-3 py-2',
-        phase === 'save-failed'
-          ? 'border-destructive/40 bg-destructive/5'
-          : phase === 'saved'
-            ? 'border-emerald-500/40 bg-emerald-50'
-            : 'border-brand-gold/50 bg-brand-gold/10',
-        className,
-      )}
-    >
-      <div className="flex items-center gap-2">
-        {phase === 'saved' ? (
-          <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-        ) : phase === 'save-failed' ? (
-          <XCircle className="h-4 w-4 text-destructive" />
-        ) : phase === 'saving' ? (
-          <Save className="h-4 w-4 animate-pulse text-brand-gold" />
-        ) : (
-          <Loader2 className="h-4 w-4 animate-spin text-brand-gold" />
+    <div className="flex items-center gap-2">
+      <span
+        className={cn(
+          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+          PHASE_STYLES[state.phase] ?? PHASE_STYLES.idle,
         )}
-        <span className="text-xs font-semibold">{phaseLabel(phase)}</span>
-        {typeof elapsed === 'number' && phase === 'recording' ? (
-          <span className="font-mono text-xs tabular-nums text-muted-foreground">
-            {Math.floor(elapsed / 1000)}s
-          </span>
+      >
+        <Icon className={cn('h-3.5 w-3.5', busy && 'animate-spin')} />
+        {uiLabelFor(state.phase)}
+        {state.phase === 'recording' && elapsed > 0 ? (
+          <span className="tabular-nums">· {formatElapsed(elapsed)}</span>
         ) : null}
-      </div>
-      {showAspects && (saved.length || failed.length) ? (
-        <ul className="mt-1.5 border-t border-border/60 pt-1.5">
-          {saved.map((aspect) => (
-            <AspectRow key={`saved-${aspect}`} aspect={aspect} />
-          ))}
-          {failed.map((failure) => (
-            <AspectRow key={`failed-${failure.aspect}`} aspect={failure.aspect} failure={failure} />
-          ))}
-        </ul>
-      ) : null}
-      {phase === 'save-failed' ? (
-        <div className="mt-1.5 border-t border-border/60 pt-1.5 text-[11px] leading-relaxed text-muted-foreground">
-          <p>
-            {saved.length ? 'Os formatos salvos continuam disponíveis neste navegador. ' : ''}
-            Você pode tentar novamente ou sair — o que foi salvo não será apagado.
-          </p>
-          {onRetry || onDiscardFailure ? (
-            <div className="mt-1.5 flex gap-2">
-              {onRetry ? (
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-secondary"
-                >
-                  Tentar salvar novamente
-                </button>
-              ) : null}
-              {onDiscardFailure ? (
-                <button
-                  type="button"
-                  onClick={onDiscardFailure}
-                  className="text-[11px] text-muted-foreground underline-offset-2 hover:underline"
-                >
-                  Descartar aviso
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      </span>
     </div>
   )
 }
 
-export { stageMessage }
+/**
+ * P-6.1 — Estado visível de cada gravador, separadamente.
+ * Mostra 16:9 e 9:16 com a fase real de cada MediaRecorder; quando um formato
+ * falhou, exibe a mensagem de erro específica daquele formato.
+ */
+interface AspectStatusBadgesProps {
+  status: AspectStatusMap
+  /** resultados já persistidos e confirmados no IndexedDB */
+  persisted?: Partial<Record<AspectKey, boolean>>
+}
+
+const ASPECT_ORDER: AspectKey[] = ['16:9', '9:16']
+
+const ASPECT_LABEL: Record<AspectKey, string> = {
+  '16:9': 'Horizontal 16:9',
+  '9:16': 'Vertical 9:16',
+}
+
+export const AspectStatusBadges = ({ status, persisted }: AspectStatusBadgesProps) => (
+  <div className="flex flex-wrap items-center gap-2">
+    {ASPECT_ORDER.map((aspect) => {
+      const st = status[aspect]
+      const isPersisted = Boolean(persisted?.[aspect])
+      // fase efetiva: persistência confirmada tem precedência visual
+      const phase = isPersisted ? 'done' : (st?.phase ?? 'idle')
+      const message = st?.message
+      const tone =
+        phase === 'done'
+          ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
+          : phase === 'failed'
+            ? 'bg-red-500/15 text-red-600 border-red-500/30'
+            : phase === 'recording' || phase === 'paused'
+              ? 'bg-red-500/15 text-red-600 border-red-500/30'
+              : phase === 'finalizing' || phase === 'saving'
+                ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                : 'bg-muted text-muted-foreground border-border'
+      const Icon =
+        phase === 'done'
+          ? Check
+          : phase === 'failed'
+            ? CircleAlert
+            : phase === 'recording' || phase === 'paused'
+              ? Camera
+              : phase === 'idle'
+                ? CircleAlert
+                : Loader2
+      const label =
+        phase === 'done'
+          ? 'Salvo localmente'
+          : phase === 'idle'
+            ? 'Não gravando'
+            : aspectStatusLabel(phase)
+      return (
+        <span
+          key={aspect}
+          className={cn(
+            'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium',
+            tone,
+          )}
+          title={message}
+        >
+          <Icon className={cn('h-3.5 w-3.5', phase === 'finalizing' && 'animate-spin')} />
+          <span className="font-semibold">{ASPECT_LABEL[aspect]}</span>
+          <span>·</span>
+          <span>{label}</span>
+          {message ? <span className="hidden xl:inline">· {message}</span> : null}
+        </span>
+      )
+    })}
+  </div>
+)
+
+export default RecordingStatusBadge
