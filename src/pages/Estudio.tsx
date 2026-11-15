@@ -68,14 +68,14 @@ import type {
 import { describeAuthError } from '@/lib/studio/authErrors'
 import type { StoredTakeMeta } from '@/lib/studio/localTakes'
 import { useNavigationGuard } from '@/hooks/useNavigationGuard'
-import { RecordingStatusBadge } from '@/components/studio/RecordingStatusBadge'
+import { RecordingStatusBadge, AspectStatusBadges } from '@/components/studio/RecordingStatusBadge'
 import ExitConfirmDialog from '@/components/studio/ExitConfirmDialog'
 import {
+  failureMessageFor,
   finalizationInitial,
   finalizationReducer,
   runFinalization,
   shouldBlockNavigation,
-  type FinalizationState,
 } from '@/lib/studio/recordingFlow'
 
 const Estudio = () => {
@@ -464,22 +464,24 @@ const Estudio = () => {
           await studioService.updateProject(project.id, { status: 'gravado' })
         }
         toast.success('Gravação concluída e salva neste navegador. Baixe os arquivos abaixo.')
-      } else {
-        const savedList = outcome.saved.length
-          ? `Salvos: ${outcome.saved.join(', ')}.`
-          : 'Nenhum formato foi salvo.'
+      } else if (outcome.saved.length > 0) {
+        const failedList = outcome.failed.map((f) => f.aspect).join(' e ')
         toast.error(
-          `Falha ao salvar ${outcome.failed.map((f) => f.aspect).join(' e ')}. ${savedList} O que foi salvo permanece disponível neste navegador.`,
+          `A gravação ${failedList} falhou, mas o formato ${outcome.saved.join(' e ')} foi salvo neste navegador. Conclusão parcial: o arquivo válido foi preservado.`,
+        )
+      } else {
+        toast.error(
+          `Nenhum formato pôde ser salvo: ${outcome.failed
+            .map((f) => failureMessageFor(f))
+            .join(' ')} O que estava em memória foi perdido.`,
         )
       }
     } catch (error) {
-      dispatchFinalization({
-        type: 'ASPECT_FAILED',
-        aspect: '16:9',
-        stage: 'finalizing',
-        message: (error as Error)?.message || 'Falha ao finalizar a gravação.',
-      })
-      toast.error((error as Error)?.message || 'Falha ao finalizar a gravação.')
+      // Erro fora do fluxo de runFinalization (ex.: listTakes/thumbnail): garante
+      // fase TERMINAL — nunca deixa a finalização presa em 'finalizing'.
+      const message = (error as Error)?.message || 'Falha ao finalizar a gravação.'
+      dispatchFinalization({ type: 'SAVE_FAILED' })
+      toast.error(`Falha ao concluir a gravação: ${message}`)
     } finally {
       setBusy(false)
     }
@@ -701,14 +703,20 @@ const Estudio = () => {
             </div>
 
             <RecordingStatusBadge
-              phase={finalization.phase}
-              saved={finalization.saved}
-              failed={finalization.failed}
+              state={finalization}
+              elapsed={recorder.elapsed}
               onDiscardFailure={() => {
                 dispatchFinalization({ type: 'RESET' })
                 setGuardBypass(false)
               }}
               onRetry={() => void finishRecording()}
+            />
+            <AspectStatusBadges
+              status={recorder.aspectStatus}
+              persisted={{
+                '16:9': finalization.saved.includes('16:9'),
+                '9:16': finalization.saved.includes('9:16'),
+              }}
             />
 
             {media.status.microphone === 'granted' ? (
@@ -1287,7 +1295,10 @@ const Estudio = () => {
         <ExitConfirmDialog
           open
           mode={
-            finalization.phase === 'finalizing' || finalization.phase === 'saving'
+            finalization.phase === 'finalizing' ||
+            finalization.phase === 'saving' ||
+            finalization.phase === 'partial' ||
+            finalization.phase === 'save-failed'
               ? 'finalizing'
               : 'recording'
           }

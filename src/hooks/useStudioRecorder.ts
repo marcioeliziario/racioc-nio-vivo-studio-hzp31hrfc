@@ -9,7 +9,13 @@
  * a falha de um formato nunca destrói o arquivo válido do outro.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AspectKey, AspectStatusMap, RecordingResult, RecorderStatus } from '@/types/studio'
+import type {
+  AspectKey,
+  AspectRecorderPhase,
+  AspectStatusMap,
+  RecordingResult,
+  RecorderStatus,
+} from '@/types/studio'
 import { pickMimeType } from '@/lib/studio/presets'
 
 interface Slot {
@@ -78,7 +84,7 @@ export const useStudioRecorder = ({
   onAspectErrorRef.current = onAspectError
 
   const setAspectPhase = useCallback(
-    (aspect: AspectKey, phase: AspectStatusMap[string]['phase'], message?: string) => {
+    (aspect: AspectKey, phase: AspectRecorderPhase, message?: string) => {
       setAspectStatus((prev) => ({ ...prev, [aspect]: message ? { phase, message } : { phase } }))
     },
     [],

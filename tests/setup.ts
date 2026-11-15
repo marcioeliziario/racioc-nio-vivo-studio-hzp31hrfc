@@ -1,15 +1,8 @@
 /**
  * Setup global do Vitest (jsdom).
- * Os testes usam dublês de persistência/gravadores, então nada aqui precisa
- * de IndexedDB real — mas os matchers do jest-dom são registrados e o DOM é
- * limpo entre os testes para que cada cenário comece isolado.
+ * Nada de dependências externas: o projeto não pode instalar pacotes de teste
+ * (package.json protegido), então o setup é mínimo.
  */
-import { expect, afterEach } from 'vitest'
-import { cleanup } from '@testing-library/react'
-import * as matchers from '@testing-library/jest-dom/matchers'
+;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-expect.extend(matchers)
-
-afterEach(() => {
-  cleanup()
-})
+export {}

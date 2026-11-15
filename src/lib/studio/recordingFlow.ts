@@ -138,6 +138,23 @@ export const uiLabelFor = (phase: FinalizationPhase): string => {
   }
 }
 
+/**
+ * Mensagem pt-BR de UMA falha, para o badge global (P-6.1).
+ * Considera o estágio: gravação, finalização ou armazenamento.
+ */
+export const failureMessageFor = (failure: AspectFailure): string => {
+  switch (failure.stage) {
+    case 'recording':
+      return `${failure.aspect} não gravou: ${failure.message}`
+    case 'finalizing':
+      return `${failure.aspect} falhou ao finalizar: ${failure.message}`
+    case 'storage':
+      return `${failure.aspect} não pôde ser salvo: ${failure.message}`
+    default:
+      return `${failure.aspect}: ${failure.message}`
+  }
+}
+
 /** Rotula UM formato a partir da fase do seu gravador (P-6.1, pt-BR) */
 export const aspectStatusLabel = (status: AspectRecorderPhase): string => {
   switch (status) {

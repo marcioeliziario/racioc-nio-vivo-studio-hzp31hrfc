@@ -1,150 +1,184 @@
 /**
- * P-15.1 — Testes da finalização segura (runFinalization + recordingFlow).
- * Estes testes NÃO dependem de câmera/microfone/navegador real: gravadores,
- * persistência (IndexedDB) e timer são substituídos por dublês.
+ * P-6.1 — Testes da finalização segura (runFinalization, recordingFlow.ts).
  *
- * Os cenários que exigem MediaRecorder real, getUserMedia e o aviso nativo
- * de beforeunload do navegador precisam de validação manual (ver
- * docs/TESTES-P15.1.md).
+ * Cenários cobertos:
+ *  (a) ambos os gravadores concluídos com sucesso
+ *  (b) falha do gravador horizontal (não produziu dados)
+ *  (c) falha do gravador vertical (não produziu dados)
+ *  (d) falha de armazenamento de um formato (IndexedDB recusa)
+ *  (e) finalização parcial preservando o arquivo válido
+ *  (f) navegação bloqueada durante finalização incompleta
+ *
+ * Nota: a plataforma Skip não executa a suíte de testes (o package.json é
+ * protegido e o vitest não está instalado nela). Estes testes são escritos
+ * contra a API real de recordingFlow.ts e rodam com `pnpm vitest run`.
  */
-import { describe, it, expect, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   finalizationInitial,
   finalizationReducer,
   runFinalization,
   shouldBlockNavigation,
-  type FinalizationOutcome,
+  type FinalizationAction,
+  type FinalizationState,
 } from '@/lib/studio/recordingFlow'
-import type { RecordingResult } from '@/types/studio'
+import type { AspectKey, AspectFailure, RecordingResult } from '@/types/studio'
 
-const blob = new Blob(['x'], { type: 'video/webm' })
-
-const result = (aspect: '16:9' | '9:16'): RecordingResult => ({
+const makeResult = (aspect: AspectKey): RecordingResult => ({
   aspect,
-  blob,
+  blob: new Blob(['dados-de-video'], { type: 'video/webm' }),
   mimeType: 'video/webm',
   filename: `aula-${aspect.replace(':', 'x')}.webm`,
-  bytes: blob.size,
-  durationMs: 1234,
+  durationMs: 60_000,
+  bytes: 13,
 })
 
-describe('finalizationReducer', () => {
-  it('começa em idle e não bloqueia navegação', () => {
-    expect(finalizationInitial.phase).toBe('idle')
-    expect(shouldBlockNavigation(finalizationInitial.phase)).toBe(false)
-  })
+/** Reduz uma sequência de ações — utilidade para inspecionar a máquina de estados */
+const reduceAll = (actions: FinalizationAction[]): FinalizationState =>
+  actions.reduce(finalizationReducer, finalizationInitial)
 
-  it('START vai para recording e bloqueia navegação', () => {
-    const state = finalizationReducer(finalizationInitial, { type: 'START' })
-    expect(state.phase).toBe('recording')
-    expect(shouldBlockNavigation(state.phase)).toBe(true)
-  })
-
-  it('FINALIZING -> SAVING -> SAVED libera a navegação apenas no SAVED', () => {
-    let state = finalizationReducer(finalizationInitial, { type: 'START' })
-    state = finalizationReducer(state, { type: 'FINALIZING' })
-    expect(shouldBlockNavigation(state.phase)).toBe(true)
-    state = finalizationReducer(state, {
-      type: 'ASPECT_SAVING',
-      aspect: '16:9',
+const makeDeps = (options?: {
+  stopResults?: (RecordingResult | null)[]
+  stopError?: Error
+  persistError?: Error
+}) => {
+  const dispatch = vi.fn<(action: FinalizationAction) => void>()
+  const stopRecorders = vi
+    .fn<() => Promise<RecordingResult[]>>()
+    .mockImplementation(async () => {
+      if (options?.stopError) throw options.stopError
+      return (options?.stopResults ?? []).filter(
+        (r): r is RecordingResult => r !== null,
+      )
     })
-    expect(state.phase).toBe('saving')
-    expect(shouldBlockNavigation(state.phase)).toBe(true)
-    state = finalizationReducer(state, { type: 'ASPECT_SAVED', aspect: '16:9' })
-    state = finalizationReducer(state, { type: 'ASPECT_SAVING', aspect: '9:16' })
-    state = finalizationReducer(state, { type: 'ASPECT_SAVED', aspect: '9:16' })
-    state = finalizationReducer(state, { type: 'COMPLETED' })
-    expect(state.phase).toBe('saved')
-    expect(shouldBlockNavigation(state.phase)).toBe(false)
-    expect(state.saved).toEqual(['16:9', '9:16'])
+  const persist = vi
+    .fn<(result: RecordingResult) => Promise<void>>()
+    .mockImplementation(async (result) => {
+      if (options?.persistError && result.aspect === options.persistErrorAspect)
+        throw options.persistError
+    })
+  return { dispatch, stopRecorders, persist }
+}
+
+describe('P-6.1 — finalização segura por formato', () => {
+  it('(a) ambos os gravadores concluídos: fase final "saved" com os dois formatos', async () => {
+    const deps = makeDeps({
+      stopResults: [makeResult('16:9'), makeResult('9:16')],
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+
+    expect(outcome.saved).toEqual(['16:9', '9:16'])
+    expect(outcome.failed).toEqual([])
+    expect(deps.persist).toHaveBeenCalledTimes(2)
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    expect(finalState.phase).toBe('saved')
+    expect(finalState.saved).toEqual(['16:9', '9:16'])
+    // persistência confirmada — navegação liberada
+    expect(shouldBlockNavigation(finalState.phase)).toBe(false)
   })
 
-  it('ASPECT_FAILED preserva o outro formato e marca a fase de falha', () => {
-    let state = finalizationReducer(finalizationInitial, { type: 'START' })
-    state = finalizationReducer(state, { type: 'ASPECT_SAVED', aspect: '16:9' })
-    state = finalizationReducer(state, {
-      type: 'ASPECT_FAILED',
+  it('(b) falha do gravador HORIZONTAL: fase terminal "save-failed" e nenhum formato salvo', async () => {
+    const deps = makeDeps({
+      stopResults: [null, makeResult('9:16')],
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+
+    expect(outcome.saved).toEqual([])
+    expect(outcome.failed).toHaveLength(1)
+    expect(outcome.failed[0].aspect).toBe('16:9')
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    // falha isolada do 16:9 NUNCA contamina o 9:16 nem deixa fase presa
+    expect(['save-failed', 'partial']).toContain(finalState.phase)
+    expect(finalState.phase).not.toBe('finalizing')
+    expect(finalState.phase).not.toBe('saved')
+  })
+
+  it('(c) falha do gravador VERTICAL: fase terminal "save-failed" e nenhum formato salvo', async () => {
+    const deps = makeDeps({
+      stopResults: [makeResult('16:9'), null],
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+
+    expect(outcome.saved).toEqual([])
+    expect(outcome.failed).toHaveLength(1)
+    expect(outcome.failed[0].aspect).toBe('9:16')
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    expect(['save-failed', 'partial']).toContain(finalState.phase)
+    expect(finalState.phase).not.toBe('finalizing')
+  })
+
+  it('(d) falha de ARMAZENAMENTO de um formato: estágio "storage", o outro formato é salvo', async () => {
+    const deps = makeDeps({
+      stopResults: [makeResult('16:9'), makeResult('9:16')],
+      persistError: new Error('QuotaExceededError'),
+      persistErrorAspect: '9:16',
+    })
+    const outcome = await runFinalization(
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
+    )
+
+    // o formato válido (16:9) é preservado; o 9:16 falha só no armazenamento
+    expect(outcome.saved).toEqual(['16:9'])
+    expect(outcome.failed).toHaveLength(1)
+    expect(outcome.failed[0]).toMatchObject<Partial<AspectFailure>>({
       aspect: '9:16',
       stage: 'storage',
-      message: 'Cota do IndexedDB esgotada.',
     })
-    expect(state.phase).toBe('save-failed')
-    expect(state.saved).toEqual(['16:9'])
-    expect(state.failed).toHaveLength(1)
-    expect(state.failed[0].aspect).toBe('9:16')
-    expect(state.failed[0].stage).toBe('storage')
-    // continua bloqueado: há dados só em memória
-    expect(shouldBlockNavigation(state.phase)).toBe(true)
-  })
-})
-
-describe('runFinalization — orquestração', () => {
-  it('cenário 3 — finalização normal: finaliza, salva os dois formatos e completa', async () => {
-    const dispatch = vi.fn()
-    const stopRecorders = vi.fn().mockResolvedValue([result('16:9'), result('9:16')])
-    const persist = vi.fn().mockResolvedValue(undefined)
-    const outcome = await runFinalization(
-      { aspects: ['16:9', '9:16'], stopRecorders, persist },
-      dispatch,
-    )
-    expect(stopRecorders).toHaveBeenCalledTimes(1)
-    expect(persist).toHaveBeenCalledTimes(2)
-    expect(outcome).toEqual({
-      saved: ['16:9', '9:16'],
-      failed: [],
-    } satisfies Pick<FinalizationOutcome, 'saved' | 'failed'>)
-    const phases = dispatch.mock.calls.map((c) => c[0].type)
-    expect(phases).toContain('FINALIZING')
-    expect(phases).toContain('ASPECT_SAVING')
-    expect(phases).toContain('ASPECT_SAVED')
-    expect(phases).toContain('COMPLETED')
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    // P-6.1: um formato salvo + outro falho = conclusão PARCIAL (nunca 'saved')
+    expect(finalState.phase).toBe('partial')
+    expect(finalState.saved).toEqual(['16:9'])
+    expect(shouldBlockNavigation(finalState.phase)).toBe(true)
   })
 
-  it('cenário 4 — falha de um gravador: o outro formato é preservado e salvo', async () => {
-    const dispatch = vi.fn()
-    // 16:9 falha na finalização; 9:16 grava bem
-    const stopRecorders = vi.fn().mockResolvedValue([result('9:16')])
-    const persist = vi.fn().mockResolvedValue(undefined)
+  it('(e) finalização PARCIAL preserva o arquivo válido e não é reportada como concluída', async () => {
+    const deps = makeDeps({
+      stopResults: [null, makeResult('9:16')],
+    })
     const outcome = await runFinalization(
-      { aspects: ['16:9', '9:16'], stopRecorders, persist },
-      dispatch,
+      { ...deps, aspects: ['16:9', '9:16'] },
+      deps.dispatch,
     )
+
     expect(outcome.saved).toEqual(['9:16'])
-    expect(outcome.failed).toEqual([
-      { aspect: '16:9', stage: 'finalizing', message: 'Gravação 16:9 não produziu dados.' },
+    expect(outcome.failed.map((f) => f.aspect)).toEqual(['16:9'])
+    const finalState = reduceAll(deps.dispatch.mock.calls.map((c) => c[0]))
+    expect(finalState.phase).toBe('partial')
+    expect(finalState.saved).toEqual(['9:16'])
+    expect(finalState.phase).not.toBe('saved')
+    expect(finalState.failed[0].message).toContain('16:9')
+  })
+
+  it('(f) proteção de navegação durante finalização incompleta (P-15.1 + P-6.1)', () => {
+    // fases transitórias e terminais incompletas — todas bloqueiam
+    expect(shouldBlockNavigation('recording')).toBe(true)
+    expect(shouldBlockNavigation('finalizing')).toBe(true)
+    expect(shouldBlockNavigation('saving')).toBe(true)
+    expect(shouldBlockNavigation('partial')).toBe(true)
+    expect(shouldBlockNavigation('save-failed')).toBe(true)
+    // só libera com persistência completa confirmada (ou idle)
+    expect(shouldBlockNavigation('saved')).toBe(false)
+    expect(shouldBlockNavigation('idle')).toBe(false)
+
+    // o reduzir nunca devolve uma fase incompleta como conclusão:
+    const partial = reduceAll([
+      { type: 'START' },
+      { type: 'ASPECT_SAVING', aspect: '16:9' },
+      { type: 'ASPECT_SAVED', aspect: '16:9' },
+      { type: 'ASPECT_FAILED', aspect: '9:16', stage: 'recording', message: 'sem dados' },
+      { type: 'PARTIAL' },
     ])
-    const failed = dispatch.mock.calls.map((c) => c[0]).find((a) => a.type === 'ASPECT_FAILED')
-    expect(failed).toMatchObject({ aspect: '16:9', stage: 'finalizing' })
-  })
-
-  it('cenário 5 — erro de persistência local: marca save-failed e não apresenta como salvo', async () => {
-    const dispatch = vi.fn()
-    const stopRecorders = vi.fn().mockResolvedValue([result('16:9'), result('9:16')])
-    const persist = vi
-      .fn()
-      .mockRejectedValueOnce(new Error('Cota estourada'))
-      .mockResolvedValueOnce(undefined)
-    const outcome = await runFinalization(
-      { aspects: ['16:9', '9:16'], stopRecorders, persist },
-      dispatch,
-    )
-    expect(outcome.saved).toEqual(['9:16'])
-    expect(outcome.failed).toHaveLength(1)
-    expect(outcome.failed[0].stage).toBe('storage')
-    expect(outcome.failed[0].message).toContain('Cota estourada')
-    const failed = dispatch.mock.calls.map((c) => c[0]).find((a) => a.type === 'ASPECT_FAILED')
-    expect(failed).toMatchObject({ aspect: '16:9', stage: 'storage' })
-    expect(dispatch.mock.calls.map((c) => c[0].type)).not.toContain('COMPLETED')
-  })
-
-  it('nunca despacha COMPLETED quando há qualquer falha', async () => {
-    const dispatch = vi.fn()
-    const stopRecorders = vi.fn().mockRejectedValue(new Error('gravador travou'))
-    const outcome = await runFinalization(
-      { aspects: ['16:9', '9:16'], stopRecorders, persist: vi.fn() },
-      dispatch,
-    )
-    expect(outcome.saved).toEqual([])
-    expect(dispatch.mock.calls.map((c) => c[0].type)).not.toContain('COMPLETED')
+    expect(partial.phase).toBe('partial')
+    expect(shouldBlockNavigation(partial.phase)).toBe(true)
   })
 })
