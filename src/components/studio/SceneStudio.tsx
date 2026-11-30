@@ -290,20 +290,18 @@ const SceneStudio = ({
     const load = async () => {
       try {
         const existing = await sceneService.list()
-        const hasBuiltin = existing.some((t) => t.builtIn)
-        if (!hasBuiltin) {
-          // primeira vez deste usuário: semeia os 4 modelos oficiais (idempotente:
-          // evita duplicar quando existem criados pelo próprio usuário, mas nada built-in)
-          const { BUILT_IN_SCENES } = await import('@/lib/studio/builtinScenes')
-          for (const scene of BUILT_IN_SCENES) {
-            if (!existing.some((t) => t.name === scene.name)) {
-              await sceneService.create(scene.name, scene.frames, true)
-            }
-          }
-          setTemplates(await sceneService.list())
-        } else {
-          setTemplates(existing)
+        // Atualiza a biblioteca de modelos oficiais em contas antigas também.
+        // Não substitui modelos personalizados nem altera layouts já salvos.
+        const { BUILT_IN_SCENES } = await import('@/lib/studio/builtinScenes')
+        const knownNames = new Set(existing.map((t) => t.name))
+        let added = false
+        for (const scene of BUILT_IN_SCENES) {
+          if (knownNames.has(scene.name)) continue
+          await sceneService.create(scene.name, scene.frames, true)
+          knownNames.add(scene.name)
+          added = true
         }
+        setTemplates(added ? await sceneService.list() : existing)
       } catch (error) {
         toast.error((error as Error)?.message || 'Não foi possível carregar os modelos de cena.')
         setTemplates([])
