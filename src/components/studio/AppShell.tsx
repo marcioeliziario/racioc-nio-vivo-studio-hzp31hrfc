@@ -1,10 +1,22 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
+import { ExternalLink, FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { Button } from '@/components/ui/button'
 import ConnectIpadDialog from '@/components/studio/ConnectIpadDialog'
 import { cn } from '@/lib/utils'
+
+const clubUrl = (() => {
+  const raw = (import.meta.env.VITE_RV_CLUB_URL as string | undefined)?.trim()
+  if (!raw) return null
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) return null
+    return new URL('/painel', url.origin).toString()
+  } catch {
+    return null
+  }
+})()
 
 const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
@@ -62,6 +74,16 @@ const AppShell = () => {
                   {item.label}
                 </NavLink>
               ))}
+              {clubUrl && (
+                <a
+                  href={clubUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-1.5 rounded-md px-3 py-2 text-sm font-medium text-muted-foreground hover:bg-secondary/60 hover:text-foreground"
+                >
+                  Club <ExternalLink className="h-3.5 w-3.5" />
+                </a>
+              )}
             </nav>
           </div>
           <div className="flex items-center gap-3">
