@@ -7,10 +7,10 @@ const identity={subjectId:'producerA',organizationId:'orgA'}
 const now=new Date('2026-12-01T12:00:00.000Z')
 const endpoint='https://club.example.test/internal/v1/rv/rights'
 const denied={studio:false,clubProducer:false,standaloneStudio:false}
-const response=(lookup,rights={studio:true,clubProducer:true,standaloneStudio:false})=>({
-  status:200,headers:{get:()=> 'application/json; charset=utf-8'},
-  json:async()=>signDecision({request:lookup.body,rights,key,now}),
-})
+const response=(lookup,rights={studio:true,clubProducer:true,standaloneStudio:false})=>
+  new Response(JSON.stringify(signDecision({request:lookup.body,rights,key,now})),{
+    status:200,headers:{'content-type':'application/json; charset=utf-8'},
+  })
 test('signed authoritative response enables Studio from Club',async()=>{
   const result=await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
     fetchImpl:async(_url,opts)=>{
@@ -31,7 +31,9 @@ test('provider unavailable or invalid signature denies',async()=>{
   assert.deepEqual(await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
     fetchImpl:async()=>{throw Error('offline')}}),denied)
   assert.deepEqual(await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
-    fetchImpl:async(_url,opts)=>({...response(JSON.parse(opts.body)),json:async()=>({body:{},signature:'0'.repeat(64)})})}),denied)
+    fetchImpl:async()=>new Response(JSON.stringify({body:{},signature:'0'.repeat(64)}),{
+      status:200,headers:{'content-type':'application/json'},
+    })}),denied)
 })
 test('insecure, noncanonical or supplied endpoint is never used',async()=>{
   let called=false
@@ -52,4 +54,16 @@ test('replayed response for a different nonce is rejected',async()=>{
   const result=await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
     fetchImpl:async()=>firstResponse})
   assert.deepEqual(result,denied)
+})
+
+test('oversized reply is rejected before signature parsing',async()=>{
+  const reply=new Response('x'.repeat(5000),{status:200,headers:{'content-type':'application/json'}})
+  assert.deepEqual(await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
+    fetchImpl:async()=>reply}),denied)
+})
+test('invalid content-type and response without body fail closed',async()=>{
+  assert.deepEqual(await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
+    fetchImpl:async()=>new Response('hi',{status:200,headers:{'content-type':'text/html'}})}),denied)
+  assert.deepEqual(await fetchClubRights({identity,key,clubEndpoint:endpoint,now,
+    fetchImpl:async()=>({status:200,headers:{get:()=> 'application/json'},body:null})}),denied)
 })
