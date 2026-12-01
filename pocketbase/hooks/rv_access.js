@@ -46,6 +46,11 @@ routerAdd('GET', '/backend/v1/rv/access', function (e) {
       { subjectId: subjectId, organizationId: organizationId },
     )
 
+    // A consulta não pode ignorar registros adicionais e conceder direitos desatualizados.
+    if (grants.length >= 500) {
+      return e.json(503, { message: 'Não foi possível confirmar a licença.' })
+    }
+
     var now = Date.now()
     var club = false
     var studio = false
