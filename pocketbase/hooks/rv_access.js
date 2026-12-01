@@ -40,7 +40,7 @@ routerAdd('GET', '/backend/v1/rv/access', function (e) {
     var grants = $app.findRecordsByFilter(
       'rv_entitlements',
       'subject_id = {:subjectId} && organization_id = {:organizationId}',
-      '-created',
+      '-updated',
       500,
       0,
       { subjectId: subjectId, organizationId: organizationId },
@@ -49,8 +49,16 @@ routerAdd('GET', '/backend/v1/rv/access', function (e) {
     var now = Date.now()
     var club = false
     var studio = false
+    var seen = {}
     for (var i = 0; i < grants.length; i++) {
       var grant = grants[i]
+      var product = grant.getString('product')
+      var source = grant.getString('source')
+      // O registro mais recente de cada produto/origem prevalece, inclusive
+      // quando revogado. Um registro antigo ativo não reativa a licença.
+      var key = product + ':' + source
+      if (seen[key]) continue
+      seen[key] = true
       var status = grant.getString('status')
       if (status !== 'active' && status !== 'trialing') continue
       var expiry = grant.getString('expires_at')
@@ -58,9 +66,6 @@ routerAdd('GET', '/backend/v1/rv/access', function (e) {
         var deadline = Date.parse(expiry)
         if (!Number.isFinite(deadline) || deadline <= now) continue
       }
-
-      var product = grant.getString('product')
-      var source = grant.getString('source')
       if (product === 'club' && (source === 'club_subscription' || source === 'admin_grant')) {
         club = true
       }
