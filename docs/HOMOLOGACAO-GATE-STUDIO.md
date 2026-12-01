@@ -26,3 +26,12 @@
 **NO-GO:** não mesclar `rv_studio_gate.js` na produção enquanto não houver usuários/vínculos/licenças corretamente provisionados e revogação centralizada em operação. O hook é fail-closed e bloquearia inclusive usuários legados sem grant.
 
 A aprovação técnica exige relatório PASS/FAIL/NOT_RUN por endpoint, logs sanitizados, rollback ensaiado, smoke de Chrome/Safari e validação independente.
+
+## Complemento de segurança desta rodada
+
+- `pocketbase/hooks/rv_studio_files.js`: adiciona verificação de entitlement no evento `onFileDownloadRequest` para arquivos de projetos, slides e configurações. Não é um substituto para checar propriedade do registro ou para proteção de urls públicas.
+- `tests/integration/rvStudioFiles.test.mjs`: testes de comportamento simulados, não homologação de arquivos em PocketBase real.
+- `rv_access.js` passou a retornar 503 quando a consulta de direitos chega ao limite de 500 registros: não conceder acesso usando histórico parcial.
+- **Limitações ainda bloqueantes:** `onRealtimeSubscribeRequest`, endpoints customizados e downloads com tokens de arquivo precisam de validação específica, assim como o mecanismo de provisionamento autoritativo e o estado revogado sincronizado entre Club e Studio.
+- Caso especial de controle remoto: decidir e testar se controlador iPad deve herdar autorização do dono da sessão aprovada sem adquirir licença própria. O gate atual exige entitlement do usuário autenticado em todas as operações, podendo bloquear controladores legítimos.
+- O diretório `pocketbase/hooks/` ainda precisa ter seu mapeamento para `pb_hooks/*.pb.js` comprovado na execução real do GoSkip ou PocketBase standalone. Arquivo versionado não comprova hook carregado.
