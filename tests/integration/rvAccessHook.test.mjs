@@ -86,3 +86,9 @@ test('storage failures return 503 without disclosing internal error', () => {
   assert.equal(result.status, 503)
   assert.equal(JSON.stringify(result).includes('private database issue'), false)
 })
+
+test('truncated entitlement history fails closed with 503', () => {
+  const result = invoke({ grants: Array.from({ length: 500 }, () => grant()) })
+  assert.equal(result.status, 503)
+  assert.equal(result.body.studio, undefined)
+})
