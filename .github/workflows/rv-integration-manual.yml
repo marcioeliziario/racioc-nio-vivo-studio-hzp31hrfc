@@ -1,0 +1,34 @@
+name: RV - Validacao manual de integracao
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout do SHA exato
+        uses: actions/checkout@v4
+      - name: Instalar pnpm 9
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - name: Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+      - name: Instalar dependencias com lockfile
+        run: pnpm install --frozen-lockfile
+      - name: Testes reais de licenca e consulta autenticada simulada
+        run: pnpm run test:integration
+      - name: Verificacao TypeScript
+        run: pnpm exec tsc --noEmit -p tsconfig.app.json
+      - name: Lint
+        run: pnpm run lint
+      - name: Build
+        run: pnpm run build
