@@ -32,8 +32,32 @@ export async function fetchClubRights({
     })
     if (!response || response.status !== 200) return {...denied}
     const contentType = response.headers?.get?.('content-type') || ''
-    if (!contentType.startsWith('application/json')) return {...denied}
-    const payload = await response.json()
+    if (!/^application\/json(?:\s*;|\s*$)/i.test(contentType)) return {...denied}
+    // A trusted bridge reply is tiny. Refuse oversized or streaming responses
+    // before JSON parsing to avoid a memory-amplification response.
+    const declaredLength = response.headers?.get?.('content-length')
+    if (declaredLength !== null && declaredLength !== undefined &&
+        (!/^\d+$/.test(declaredLength) || Number(declaredLength) > 4096)) return {...denied}
+    if (!response.body || typeof response.body.getReader !== 'function') return {...denied}
+    const reader = response.body.getReader()
+    const chunks = []
+    let count = 0
+    try {
+      while (true) {
+        const part = await reader.read()
+        if (part.done) break
+        if (!(part.value instanceof Uint8Array)) return {...denied}
+        count += part.value.byteLength
+        if (count > 4096) return {...denied}
+        chunks.push(part.value)
+      }
+    } finally {
+      try { await reader.cancel() } catch {}
+    }
+    const bytes = new Uint8Array(count)
+    let cursor = 0
+    for (const chunk of chunks) { bytes.set(chunk,cursor); cursor+=chunk.byteLength }
+    const payload = JSON.parse(new TextDecoder('utf-8', {fatal:true}).decode(bytes))
     if (!verifyDecision({response:payload,lookup,key,now})) return {...denied}
     return {
       studio:payload.body.studio,
