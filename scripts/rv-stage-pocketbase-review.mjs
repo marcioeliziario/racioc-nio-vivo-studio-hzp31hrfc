@@ -23,7 +23,7 @@ const choices=conf[app]
 const sourceBase=join(root,'pocketbase')
 const required=[
   ...choices.migrations.map(name=>({src:join(sourceBase,'migrations',name),dest:join(output,'REVIEW_ONLY_migrations',name)})),
-  ...choices.hooks.map(name=>({src:join(sourceBase,'hooks',name),dest:join(output,'REVIEW_ONLY_hooks',name.replace(/\.js$/,'.pb.js'))}))
+  ...choices.hooks.map(name=>({src:join(sourceBase,'hooks',name),dest:join(output,'REVIEW_ONLY_hooks',name === 'rv_verified_ledger.js' ? name : name.replace(/\.js$/,'.pb.js'))}))
 ]
 const missing=required.filter(item=>!existsSync(item.src))
 if(missing.length) {
