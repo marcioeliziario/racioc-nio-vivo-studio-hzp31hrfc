@@ -99,4 +99,38 @@ export const BUILT_IN_SCENES: { name: string; frames: Record<AspectKey, FrameCon
       layers: ['camera', 'slide', 'title', 'logo'],
     })),
   },
+  {
+    name: 'ECG em tela cheia',
+    // Traçado sem sobreposição de câmera; preserva leitura de ondas e intervalos.
+    frames: builtin((f) => ({
+      ...f,
+      mode: 'apresentacao',
+      slide: { ...f.slide, visible: true, fit: 'contain', zoom: 1, offsetX: 0, offsetY: 0 },
+      camera: { ...f.camera, visible: false },
+      title: { ...f.title, visible: false },
+      logo: { ...f.logo, visible: false },
+      prompt: { ...f.prompt, visible: false },
+      layers: ['slide', 'camera', 'title', 'logo'],
+    })),
+  },
+  {
+    name: 'Professor e ECG vertical',
+    // Enquadramento independente em cada formato, sem recortar automaticamente o ECG.
+    frames: builtin((f, aspect) => ({
+      ...f,
+      mode: 'apresentacao',
+      slide: { ...f.slide, visible: true, fit: 'contain', zoom: 1, offsetX: 0, offsetY: 0 },
+      camera: {
+        ...f.camera,
+        visible: true,
+        x: aspect === '16:9' ? 0.73 : 0.24,
+        y: aspect === '16:9' ? 0.67 : 0.68,
+        w: aspect === '16:9' ? 0.24 : 0.52,
+        h: aspect === '16:9' ? 0.28 : 0.26,
+      },
+      title: { ...f.title, visible: false },
+      logo: { ...f.logo, visible: true, x: 0.03, y: 0.03, w: 0.08 },
+      layers: ['slide', 'camera', 'title', 'logo'],
+    })),
+  },
 ]
