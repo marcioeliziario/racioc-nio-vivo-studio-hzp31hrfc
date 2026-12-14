@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 
 const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
+  { to: '/apresentacoes', label: 'Apresentações', icon: FilmIcon },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
   { to: '/controle', label: 'Controle remoto', icon: Smartphone },
 ]
