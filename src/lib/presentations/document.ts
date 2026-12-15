@@ -16,6 +16,9 @@ export interface EducationalObject {
   assetRotation?: number
   assetScale?: number
   assetLayer?: number
+  layout?: { x: number; y: number; width: number; height: number; cropX?: number; cropY?: number; cropWidth?: number; cropHeight?: number }
+  annotation?: { type: 'arrow' | 'circle' | 'marker' | 'text'; x: number; y: number; width?: number; height?: number; text?: string; color?: string }
+  motion?: { enter?: 'none' | 'fade' | 'rise' | 'zoom'; durationMs?: number; delayMs?: number }
   id: string
   kind: ObjectKind
   title: string
