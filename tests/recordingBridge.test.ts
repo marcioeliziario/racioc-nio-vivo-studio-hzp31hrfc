@@ -21,7 +21,8 @@ describe('presentation recording bridge', () => {
     const visual = frames.find(f => f.sceneId === 'frank-starling')?.objects[0].visual
     if (visual?.type !== 'curve') throw new Error('Missing curve')
     visual.series[0].values[0] = 99
-    const source = doc.scenes[2].objects[0].visual
+    const sourceScene = doc.scenes.find(scene => scene.id === 'frank-starling')
+    const source = sourceScene?.objects.find(object => object.id === 'curva')?.visual
     expect(source?.type === 'curve' && source.series[0].values[0]).toBe(8)
   })
 })

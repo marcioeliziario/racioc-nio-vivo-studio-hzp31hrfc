@@ -27,9 +27,9 @@ describe('editor de apresentações', () => {
   it('renderiza diagrama e curva editável do piloto com tabela acessível', () => {
     render(<Apresentacoes />)
     fireEvent.click(screen.getByText('Criar demonstração clínica'))
-    fireEvent.click(screen.getByText('2. A circulação como sistema'))
+    fireEvent.click(screen.getByRole('button', {name:/^3\. A circulação como sistema$/}))
     expect(screen.getByRole('img', {name:/Retorno venoso/})).toBeTruthy()
-    fireEvent.click(screen.getByText('3. Frank-Starling: representação conceitual'))
+    fireEvent.click(screen.getByRole('button', {name:/^4\. Frank-Starling: representação conceitual$/}))
     expect(screen.getByRole('img', {name:'Enchimento e desempenho'})).toBeTruthy()
     expect(screen.getByText('Tabela acessível dos dados ilustrativos')).toBeTruthy()
   })
