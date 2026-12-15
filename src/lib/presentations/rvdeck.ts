@@ -7,6 +7,22 @@ export const RVDECK_LIMITS = { maxBytes: 50 * 1024 * 1024, maxAssets: 100, maxDo
 export interface RvDeckAsset { id: string; sha256: string; kind: LibraryAsset['kind']; mimeType: string; filename: string; dataBase64: string }
 export interface RvDeck { format: 'rvdeck'; version: 1; exportedAt: string; document: PresentationDocument; assets: RvDeckAsset[] }
 
+const remapIds = (document: PresentationDocument) => {
+  const presentationId = crypto.randomUUID()
+  const sceneIds = new Map(document.scenes.map(scene => [scene.id, crypto.randomUUID()]))
+  const objectIds = new Map(document.scenes.flatMap(scene => scene.objects.map(object => [object.id, crypto.randomUUID()] as const)))
+  return { ...structuredClone(document), id: presentationId, scenes: document.scenes.map(scene => ({ ...scene, id: sceneIds.get(scene.id)!, objects: scene.objects.map(object => ({ ...object, id: objectIds.get(object.id)! })) })) }
+}
+
+export const validateRvDeckDocument = (document: PresentationDocument) => {
+  if (document.schemaVersion !== 1 || !document.id || !document.title || !Array.isArray(document.scenes) || !document.scenes.length) throw new Error('Documento RVDeck inválido')
+  const ids = [document.id, ...document.scenes.flatMap(scene => [scene.id, ...scene.objects.map(object => object.id)])]
+  if (new Set(ids).size !== ids.length) throw new Error('IDs duplicados no documento RVDeck')
+  for (const scene of document.scenes) for (const object of scene.objects) {
+    if (!object.id || !object.kind || !object.reviewStatus || !Number.isInteger(object.revealAt) || object.revealAt < 0) throw new Error('Objeto RVDeck inválido')
+  }
+  return true
+}
 const toBase64 = async (blob: Blob): Promise<string> => {
   const bytes = new Uint8Array(await blob.arrayBuffer())
   let binary = ''
@@ -20,6 +36,7 @@ const fromBase64 = (value: string, mimeType: string) => {
 }
 
 export const exportRvDeck = async (document: PresentationDocument, assets: LibraryAsset[]): Promise<Blob> => {
+  validateRvDeckDocument(document)
   const rawDocument = JSON.stringify(document)
   if (rawDocument.length > RVDECK_LIMITS.maxDocumentBytes) throw new Error('Documento excede o limite RVDeck')
   const referenced = new Set(document.scenes.flatMap(scene => scene.objects.flatMap(object => object.assetId ? [object.assetId] : [])))
@@ -47,6 +64,7 @@ export const importRvDeck = async (input: Blob): Promise<{ document: Presentatio
   let parsed: RvDeck
   try { parsed = JSON.parse(await input.text()) as RvDeck } catch { throw new Error('Pacote RVDeck não é JSON válido') }
   if (parsed.format !== 'rvdeck' || parsed.version !== RVDECK_VERSION || !parsed.document || !Array.isArray(parsed.assets)) throw new Error('Pacote RVDeck incompatível')
+  validateRvDeckDocument(parsed.document)
   if (JSON.stringify(parsed.document).length > RVDECK_LIMITS.maxDocumentBytes || parsed.assets.length > RVDECK_LIMITS.maxAssets) throw new Error('Pacote RVDeck excede limites')
   const ids = new Set<string>()
   const referenced = new Set(parsed.document.scenes.flatMap(scene => scene.objects.flatMap(object => object.assetId ? [object.assetId] : [])))
