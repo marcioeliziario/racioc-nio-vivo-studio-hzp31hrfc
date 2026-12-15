@@ -1,12 +1,13 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
+import { FilmIcon, Presentation, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { Button } from '@/components/ui/button'
 import ConnectIpadDialog from '@/components/studio/ConnectIpadDialog'
 import { cn } from '@/lib/utils'
 
 const navItems = [
+  { to: '/apresentacoes', label: 'Apresentações', icon: Presentation },
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
   { to: '/controle', label: 'Controle remoto', icon: Smartphone },
