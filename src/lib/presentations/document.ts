@@ -9,6 +9,13 @@ export type ScientificVisualData = { type: 'edema' } | { type: 'flow'; nodes: st
 
 export interface EducationalObject {
   visual?: ScientificVisualData
+  assetId?: string
+  assetSha256?: string
+  assetCaption?: string
+  assetOpacity?: number
+  assetRotation?: number
+  assetScale?: number
+  assetLayer?: number
   id: string
   kind: ObjectKind
   title: string
