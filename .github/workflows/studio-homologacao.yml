@@ -1,0 +1,42 @@
+name: Studio - homologacao isolada
+on:
+  push:
+    branches:
+      - codex/studio-autoria-integrada-20261215
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: studio-homologacao-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/codex/studio-autoria-integrada-20261215'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pnpm
+        run: npm install --global pnpm@10
+      - name: Install dependencies
+        id: install
+        run: pnpm install --frozen-lockfile
+      - name: Production build
+        run: pnpm run build
+      - name: TypeScript
+        if: ${{ !cancelled() && steps.install.outcome != 'failure' }}
+        run: pnpm exec tsc --noEmit
+      - name: Editor tests
+        if: ${{ !cancelled() }}
+        run: pnpm exec vitest run tests/presentations.test.tsx
+      - name: Full test suite
+        if: ${{ !cancelled() }}
+        run: pnpm exec vitest run
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: pnpm run lint
