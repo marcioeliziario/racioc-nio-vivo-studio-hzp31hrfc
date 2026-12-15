@@ -20,6 +20,13 @@ export function ScientificVisual({ object }: { object: EducationalObject }) {
       <text transform="translate(15 105) rotate(-90)" textAnchor="middle" fontSize="12" fill="#344E43">{v.yLabel}</text>
     </svg>
     <div className="flex flex-wrap justify-center gap-4 text-sm">{valid.map((s,i)=><span key={i} style={{color:i%2===0?'#344E43':'#975943'}}>● {s.label}</span>)}</div>
+    <details className="mt-3 text-sm"><summary className="cursor-pointer">Tabela acessível dos dados ilustrativos</summary>
+      <div className="mt-2 overflow-auto"><table className="w-full border-collapse text-left text-xs">
+        <caption className="sr-only">Séries normalizadas ilustrativas do gráfico {object.title}</caption>
+        <thead><tr><th scope="col" className="border-b p-2">Etapa</th>{valid.map((s,i)=><th key={i} scope="col" className="border-b p-2">{s.label}</th>)}</tr></thead>
+        <tbody>{Array.from({length:Math.max(0,...valid.map(s=>s.values.length))},(_,i)=><tr key={i}><th scope="row" className="border-b p-2">{i+1}</th>{valid.map((s,j)=><td key={j} className="border-b p-2">{s.values[i]===undefined?'—':s.values[i]}</td>)}</tr>)}</tbody>
+      </table></div>
+    </details>
     <figcaption className="mt-2 text-center text-xs">Representação didática qualitativa. Valores normalizados ilustrativos, sem validação clínica.</figcaption>
   </figure>
 }
