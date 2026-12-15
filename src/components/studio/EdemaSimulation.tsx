@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react'
+import { createContext, useContext, useEffect, useState } from 'react'
 
-export function EdemaSimulation() {
-  const [edema,setEdema]=useState(true)
-  const [pressed,setPressed]=useState(false)
+export type EdemaState = { edema: boolean; pressed: boolean }
+export const EdemaControlContext = createContext<{ states: Record<string, EdemaState>; update: (id: string, state: EdemaState) => void; publicView: boolean } | null>(null)
+export function EdemaSimulation({objectId}:{objectId:string}) {
+  const shared=useContext(EdemaControlContext)
+  const [local,setLocal]=useState<EdemaState>({edema:true,pressed:false})
+  const {edema,pressed}=shared?.states[objectId]??local
+  const update=(state:EdemaState)=>shared?shared.update(objectId,state):setLocal(state)
   const [depth,setDepth]=useState(0)
   useEffect(()=>{
     if(pressed){setDepth(edema?32:8);return}
@@ -19,11 +23,11 @@ export function EdemaSimulation() {
       <path d="M143 4 H177 V48 Q177 72 160 72 Q143 72 143 48Z" fill="#DDB39C" stroke="#B47B65" transform={`translate(0 ${pressed?depth:0})`}/>
       <text x="160" y="163" textAnchor="middle" fontSize="11" fill="#344E43">Representação do tecido subcutâneo</text>
     </svg>
-    <div className="flex flex-wrap gap-2">
-      <button type="button" aria-pressed={edema} className="rounded border px-3 py-2" onClick={()=>{setEdema(true);setPressed(false);setDepth(0)}}>Com edema</button>
-      <button type="button" aria-pressed={!edema} className="rounded border px-3 py-2" onClick={()=>{setEdema(false);setPressed(false);setDepth(0)}}>Sem edema</button>
-      <button type="button" className="rounded bg-[#344E43] px-3 py-2 text-white" onClick={()=>setPressed(p=>!p)}>{pressed?'Retirar o dedo':'Comprimir tecido'}</button>
-    </div>
+    {!shared?.publicView&&<div className="flex flex-wrap gap-2">
+      <button type="button" aria-pressed={edema} className="rounded border px-3 py-2" onClick={()=>{update({edema:true,pressed:false});setDepth(0)}}>Com edema</button>
+      <button type="button" aria-pressed={!edema} className="rounded border px-3 py-2" onClick={()=>{update({edema:false,pressed:false});setDepth(0)}}>Sem edema</button>
+      <button type="button" className="rounded bg-[#344E43] px-3 py-2 text-white" onClick={()=>update({edema,pressed:!pressed})}>{pressed?'Retirar o dedo':'Comprimir tecido'}</button>
+    </div>}
     <p className="mt-2 text-sm" role="status">{pressed?'Compressão':depth>0?'Depressão residual':'Repouso'}</p>
     <figcaption className="text-xs">Modelo qualitativo. Profundidade e tempo ilustrativos, sem graduação clínica ou reprodução física do tato.</figcaption>
   </figure>
