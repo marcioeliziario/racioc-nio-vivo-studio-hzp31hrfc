@@ -13,6 +13,7 @@ import AppShell from '@/components/studio/AppShell'
 import Login from './pages/Login'
 import ConfirmPasswordReset from './pages/ConfirmPasswordReset'
 import Biblioteca from './pages/Biblioteca'
+import Apresentacoes from './pages/Apresentacoes'
 import Estudio from './pages/Estudio'
 import Configuracoes from './pages/Configuracoes'
 import Controle from './pages/Controle'
@@ -54,6 +55,7 @@ const router = createBrowserRouter(
       >
         <Route path="/" element={<Navigate to="/biblioteca" replace />} />
         <Route path="/biblioteca" element={<Biblioteca />} />
+        <Route path="/apresentacoes" element={<Apresentacoes />} />
         <Route path="/estudio/:projectId" element={<Estudio />} />
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/controle" element={<Controle />} />
