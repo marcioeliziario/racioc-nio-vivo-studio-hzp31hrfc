@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ScientificVisual } from '@/components/studio/ScientificVisual'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { createPilotPresentation, visibleObjects, type PresentationDocument, type EducationalObject } from '@/lib/presentations/document'
@@ -27,6 +27,8 @@ function Editor({ owner }: { owner: string }) {
   const [step,setStep] = useState(0)
   const [present,setPresent] = useState(false)
   const [notes,setNotes] = useState(false)
+  const projection = useRef<Window | null>(null)
+  const [projectionError,setProjectionError] = useState('')
   const [status,setStatus] = useState('')
   const [past,setPast] = useState<PresentationDocument[][]>([])
   const [future,setFuture] = useState<PresentationDocument[][]>([])
@@ -39,6 +41,30 @@ function Editor({ owner }: { owner: string }) {
     try {localStorage.setItem(key,JSON.stringify(docs));setStatus('Salvo neste navegador')}
     catch {setStatus('Falha ao salvar. Exporte o JSON para preservar o trabalho.')}
   },[docs,key,load.failed])
+  useEffect(() => {
+    const w=projection.current
+    if(!w || w.closed)return
+    if(!present){w.close();projection.current=null;return}
+    try {
+      const root=w.document.getElementById('rv-projection')
+      const source=document.getElementById('rv-public-scene')
+      if(root && source)root.replaceChildren(source.cloneNode(true))
+    } catch {setProjectionError('Não foi possível atualizar a projeção.')}
+  },[present,scene,step])
+  useEffect(()=>()=>{projection.current?.close()},[])
+  function openProjection(){
+    const w=window.open('','_blank','popup,width=1280,height=720')
+    if(!w){setProjectionError('Permita janelas pop-up para projetar.');return}
+    projection.current?.close();projection.current=w
+    try{
+      w.document.title='Raciocínio Vivo | Projeção'
+      w.document.body.style.cssText='margin:0;background:#F4EFE5;color:#344E43;padding:4vw;font:22px system-ui;'
+      document.querySelectorAll('style,link[rel=stylesheet]').forEach(el=>w.document.head.appendChild(el.cloneNode(true)))
+      const root=w.document.createElement('main');root.id='rv-projection';w.document.body.replaceChildren(root)
+      const source=document.getElementById('rv-public-scene');if(source)root.appendChild(source.cloneNode(true))
+      setProjectionError('')
+    }catch{w.close();projection.current=null;setProjectionError('Falha ao abrir projeção.')}
+  }
   function change(next: PresentationDocument[]) {
     setPast(p=>[...p.slice(-39),docs]);setFuture([]);setDocs(next)
   }
@@ -53,8 +79,8 @@ function Editor({ owner }: { owner: string }) {
   }
   const renderObject=(o:EducationalObject)=><article key={o.id} className="rounded border border-[#b5a17b] bg-white/70 p-4"><h3 className="font-serif text-xl">{o.title}</h3><p className="whitespace-pre-wrap break-words">{o.content}</p><ScientificVisual object={o}/></article>
   if(present)return <section className="min-h-screen bg-[#F4EFE5] p-6 text-[#344E43]">
-    <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>setPresent(false)}>Voltar ao editor</button><button className={button} onClick={()=>step>0?setStep(step-1):navigate(index-1)}>Anterior</button><button className={button} onClick={next} disabled={index===doc.scenes.length-1&&step>=maxStep}>Avançar</button><button className={button} onClick={()=>setNotes(!notes)}>Notas (somente nesta tela)</button></div>
-    <div className="mx-auto mt-8 max-w-5xl"><p className="text-sm">Material em revisão · {index+1}/{doc.scenes.length}</p><h1 className="my-6 font-serif text-4xl">{scene.title}</h1><div className="grid gap-4">{visibleObjects(scene,step).map(renderObject)}</div>{notes&&<aside className="mt-6 border-t p-4 whitespace-pre-wrap">{scene.teacherNotes}</aside>}</div>
+    <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>setPresent(false)}>Voltar ao editor</button><button className={button} onClick={()=>step>0?setStep(step-1):navigate(index-1)}>Anterior</button><button className={button} onClick={next} disabled={index===doc.scenes.length-1&&step>=maxStep}>Avançar</button><button className={button} onClick={()=>setNotes(!notes)}>Notas (somente nesta tela)</button><button className={button} onClick={openProjection}>Abrir projeção independente</button>{projectionError&&<p role="alert">{projectionError}</p>}</div>
+    <div className="mx-auto mt-8 max-w-5xl"><div id="rv-public-scene"><p className="text-sm">Material em revisão · {index+1}/{doc.scenes.length}</p><h1 className="my-6 font-serif text-4xl">{scene.title}</h1><div className="grid gap-4">{visibleObjects(scene,step).map(renderObject)}</div></div><aside className="mt-4 rounded border p-3 text-sm">Próxima cena: {doc.scenes[index+1]?.title || "Fim da apresentação"} · Revelação {step}/{maxStep}</aside>{notes&&<aside className="mt-6 border-t p-4 whitespace-pre-wrap">{scene.teacherNotes}</aside>}</div>
   </section>
   return <section className="min-h-screen bg-[#F4EFE5] p-4 text-[#344E43]">
     <h1 className="font-serif text-3xl">Studio · Apresentações</h1>
