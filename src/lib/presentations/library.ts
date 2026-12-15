@@ -153,6 +153,19 @@ export const createLibrary = () => ({
     const item = await requestResult<LibraryAsset | undefined>(db.transaction(ASSETS_STORE).objectStore(ASSETS_STORE).get(assetId))
     return item?.ownerId === ownerId ? item : null
   },
+  async update(ownerId: string, assetId: string, patch: Partial<Pick<LibraryAsset, 'title' | 'description' | 'category' | 'tags' | 'course' | 'theme' | 'favorite' | 'originType' | 'scientificReview' | 'scientific'>>): Promise<LibraryAssetMeta> {
+    const db = await openDb()
+    const store = db.transaction(ASSETS_STORE, 'readwrite').objectStore(ASSETS_STORE)
+    const current = await requestResult<LibraryAsset | undefined>(store.get(assetId))
+    if (!current || current.ownerId !== ownerId) throw new Error('Recurso não encontrado')
+    const next = { ...current, ...patch, updatedAt: now() }
+    await requestResult(store.put(next))
+    return toAssetMeta(next)
+  },
+  async originalUrl(ownerId: string, assetId: string): Promise<string | null> {
+    const asset = await this.get(ownerId, assetId)
+    return asset ? URL.createObjectURL(asset.original) : null
+  },
   async savePresentation(ownerId: string, presentation: PresentationDocument) {
     const db = await openDb()
     await requestResult(db.transaction(PRESENTATIONS_STORE, 'readwrite').objectStore(PRESENTATIONS_STORE).put({ id: presentation.id, ownerId, document: structuredClone(presentation), updatedAt: now() }))
@@ -180,4 +193,13 @@ export const createLibrary = () => ({
 })
 
 export const libraryLimits = { maxBytes: MAX_ASSET_BYTES, imageTypes: [...IMAGE_TYPES], audioTypes: [...AUDIO_TYPES] }
+export const vancouverReference = (scientific: ScientificMetadata): string => {
+  const authors = scientific.author?.trim()
+  const title = scientific.article?.trim()
+  const journal = scientific.journal?.trim()
+  const year = scientific.year
+  const parts = [authors, title, journal, year ? String(year) : undefined].filter(Boolean)
+  const suffix = scientific.doi ? ` doi:${scientific.doi}` : scientific.pmid ? ` PMID:${scientific.pmid}` : ''
+  return parts.length ? `${parts.join('. ')}.${suffix}`.trim() : ''
+}
 export { sha256 as hashAsset }
