@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { createPilotPresentation } from '@/lib/presentations/document'
 import { exportRvDeck, importRvDeck } from '@/lib/presentations/rvdeck'
-import { createLibrary, hashAsset, type LibraryAsset } from '@/lib/presentations/library'
+import { hashAsset, type LibraryAsset } from '@/lib/presentations/library'
 
 const asset = (): LibraryAsset => ({
-  schemaVersion:1,id:'asset-1',ownerId:'user-a',sha256:'',kind:'image',mimeType:'image/png',sizeBytes:12,title:'Figura',description:'',category:'científica',tags:[],course:'IC',theme:'Núcleo V',favorite:false,originType:'figura_original',scientificReview:'em_revisao',scientific:{reproductionPermission:'autorizada'},original:new Blob([new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0])],{type:'image/png'}),createdAt:1,updatedAt:1,
+  schemaVersion: 1, id: 'asset-1', ownerId: 'user-a', sha256: '', kind: 'image', mimeType: 'image/png', sizeBytes: 12,
+  title: 'Figura', description: '', category: 'científica', tags: [], course: 'IC', theme: 'Núcleo V', favorite: false,
+  originType: 'figura_original', scientificReview: 'em_revisao', scientific: { reproductionPermission: 'autorizada' },
+  original: new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])], { type: 'image/png' }), createdAt: 1, updatedAt: 1,
 })
 
 describe('RVDeck', () => {
@@ -17,5 +20,18 @@ describe('RVDeck', () => {
     const recovered = await importRvDeck(deck)
     expect(recovered.document.scenes[0].objects[0].assetId).toBe('asset-1')
     expect(new Uint8Array(await recovered.assets[0].original.arrayBuffer())).toEqual(new Uint8Array(await original.original.arrayBuffer()))
+  })
+
+  it('fails when a referenced asset is missing or duplicated', async () => {
+    const document = createPilotPresentation()
+    document.scenes[0].objects[0].assetId = 'missing'
+    await expect(exportRvDeck(document, [])).rejects.toThrow('ausentes')
+    const original = asset()
+    original.sha256 = await hashAsset(original.original)
+    document.scenes[0].objects[0].assetId = original.id
+    const deck = await exportRvDeck(document, [original])
+    const parsed = JSON.parse(await deck.text())
+    parsed.assets.push(parsed.assets[0])
+    await expect(importRvDeck(new Blob([JSON.stringify(parsed)], { type: 'application/json' }))).rejects.toThrow('Metadados')
   })
 })
