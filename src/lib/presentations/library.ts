@@ -44,7 +44,7 @@ export interface LibraryAsset {
   updatedAt: number
 }
 
-export interface LibraryAssetMeta extends Omit<LibraryAsset, 'original'> {}
+export type LibraryAssetMeta = Omit<LibraryAsset, 'original'>
 
 const DB_NAME = 'rv-studio-library'
 const DB_VERSION = 1
