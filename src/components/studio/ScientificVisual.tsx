@@ -2,7 +2,7 @@ import { EdemaSimulation } from './EdemaSimulation'
 import type { EducationalObject } from '@/lib/presentations/document'
 
 export function ScientificVisual({ object }: { object: EducationalObject }) {
-  if (object.kind === 'simulacao') return <EdemaSimulation key={object.id}/>
+  if (object.kind === 'simulacao') return <EdemaSimulation key={object.id} objectId={object.id}/>
   if (object.kind === 'diagrama') {
     const nodes = object.visual?.type === 'flow' ? object.visual.nodes : object.content.split('→').map(s=>s.trim()).filter(Boolean)
     if (!nodes.length) return null
