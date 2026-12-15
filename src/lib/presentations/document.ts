@@ -3,9 +3,9 @@
  * existente permanecem independentes até que exista uma migração explícita.
  */
 export type ReviewStatus = 'em_revisao' | 'aprovado'
-export type ObjectKind = 'titulo' | 'texto' | 'pergunta' | 'quadro' | 'diagrama' | 'grafico'
+export type ObjectKind = 'titulo' | 'texto' | 'pergunta' | 'quadro' | 'diagrama' | 'grafico' | 'simulacao'
 
-export type ScientificVisualData = { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
+export type ScientificVisualData = { type: 'edema' } | { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
 
 export interface EducationalObject {
   visual?: ScientificVisualData
@@ -57,6 +57,15 @@ export function createPilotPresentation(): PresentationDocument {
           { id: 'caso', kind: 'quadro', title: 'Admissão', content: 'Paciente fictício, 68 anos, procura atendimento por dispneia progressiva e edema de membros inferiores.', revealAt: 0, references: [], reviewStatus: 'em_revisao' },
           { id: 'pergunta-inicial', kind: 'pergunta', title: 'Discussão', content: 'Quais achados ajudariam a reconhecer congestão e avaliar perfusão?', revealAt: 1, references: [], reviewStatus: 'em_revisao' },
           { id: 'exame', kind: 'quadro', title: 'Exame clínico', content: 'Estertores bibasais, turgência jugular e extremidades quentes. Cenário didático fictício.', revealAt: 2, references: [], reviewStatus: 'em_revisao' },
+        ],
+      },
+      {
+        id: 'palpacao',
+        title: 'O que percebemos ao palpar?',
+        teacherNotes: 'Compare a recuperação do tecido após retirar o dedo. Modelo qualitativo, sem graduação clínica.',
+        objects: [
+          { id: 'edema-interativo', kind: 'simulacao', visual: {type:'edema'}, title: 'Palpação do edema', content: 'Compare o comportamento do tecido com e sem edema depressível.', revealAt: 0, references: [], reviewStatus: 'em_revisao' },
+          { id: 'edema-reflexao', kind: 'pergunta', title: 'Interpretação', content: 'Que outros achados ajudam a interpretar o edema neste paciente?', revealAt: 1, references: [], reviewStatus: 'em_revisao' },
         ],
       },
       {
