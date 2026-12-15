@@ -92,7 +92,7 @@ beforeEach(() => {
   captureStreamShouldThrow = false
   vi.stubGlobal(
     'MediaRecorder',
-    vi.fn().mockImplementation((_stream: MediaStream, options?: { mimeType?: string }) => {
+    vi.fn().mockImplementation(function (_stream: MediaStream, options?: { mimeType?: string }) {
       // cada formato cria seu próprio recorder — mapeado pela ordem de criação
       const aspects: AspectKey[] = ['16:9', '9:16']
       const aspect = aspects[recordersByAspect.size] ?? '16:9'
@@ -208,13 +208,13 @@ describe('P-6.1 — gravadores independentes (useStudioRecorder)', () => {
 
     let results: RecordingResult[] = []
     await act(async () => {
+      vi.useFakeTimers()
       const stopPromise = rendered.result.current.stop()
       // apenas o 9:16 emite stop; o 16:9 cai na rede de segurança (5s, fake timers)
-      vi.useFakeTimers()
       recordersByAspect.get('9:16')?.emitStop(true)
       await vi.advanceTimersByTimeAsync(5100)
-      vi.useRealTimers()
       results = await stopPromise
+      vi.useRealTimers()
     })
     expect(results.map((r) => r.aspect)).toEqual(['9:16'])
     expect(rendered.result.current.aspectStatus['16:9']?.phase).toBe('failed')

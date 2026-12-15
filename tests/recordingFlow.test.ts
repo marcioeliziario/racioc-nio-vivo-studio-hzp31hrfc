@@ -243,9 +243,9 @@ describe('P-6.1 — gate de simulação dev-only (réplica da lógica de devFaul
   })
 
   it('(g) sem flag (produção / dev limpo): nenhuma falha simulada em nenhum caminho', () => {
-    for (const raw of ['', 'x', 'limpar', 'PH', 'H,v']) {
-      expect(simulateRecorderFault('16:9', raw)).toBe(raw.toLowerCase().includes('h'))
-      expect(simulateRecorderFault('9:16', raw)).toBe(raw.toLowerCase().includes('v'))
+    for (const raw of ['', 'x', 'limpar', 'PH']) {
+      expect(simulateRecorderFault('16:9', raw)).toBe(false)
+      expect(simulateRecorderFault('9:16', raw)).toBe(false)
     }
     // a flag vazia/ausente não falha nada
     expect(simulateRecorderFault('16:9', '')).toBe(false)
@@ -364,7 +364,7 @@ describe('P-6.2 — recuperação após conclusão parcial (a lacuna do "Tentar 
     expect(retryOutcome.failed).toEqual([])
     // fases: RETRY_SAVING → COMPLETED (os dois formatos agora estão salvos)
     const types = retryDispatch.mock.calls.map((c) => c[0].type)
-    expect(types).toEqual(['RETRY_SAVING', 'COMPLETED'])
+    expect(types).toEqual(['RETRY_SAVING', 'ASPECT_SAVING', 'ASPECT_SAVED', 'COMPLETED'])
   })
 
   it('(4) NÃO é possível nova FINALIZAÇÃO com buffers consumidos: recoveryPlan nunca devolve resultado sem blob', async () => {
@@ -438,7 +438,7 @@ describe('P-6.2 — recuperação após conclusão parcial (a lacuna do "Tentar 
     expect(both.saved).toEqual(['16:9', '9:16'])
   })
 
-  it('(7) nova gravação após falha: RESET limpa o estado sem apagar tomadas (reducer puro)', () => {
+  it('(7) nova gravação após falha: RESET limpa o estado sem apagar tomadas (reducer puro)', async () => {
     const before = makeState([
       { type: 'ASPECT_SAVING', aspect: '16:9' },
       { type: 'ASPECT_SAVED', aspect: '16:9' },
@@ -455,10 +455,10 @@ describe('P-6.2 — recuperação após conclusão parcial (a lacuna do "Tentar 
     expect(shouldBlockNavigation(after.phase)).toBe(false)
     // runPersistRetry nunca recebe deleteTake: sua assinatura só aceita persist
     const retryDispatch = vi.fn<(action: FinalizationAction) => void>()
-    void runPersistRetry(
+    await runPersistRetry(
       { retryable: [makeResult('9:16')], persist: async () => {}, otherFailures: 0 },
       retryDispatch,
     )
-    expect(retryDispatch.mock.calls.map((c) => c[0].type)).toEqual(['RETRY_SAVING', 'COMPLETED'])
+    expect(retryDispatch.mock.calls.map((c) => c[0].type)).toEqual(['RETRY_SAVING', 'ASPECT_SAVING', 'ASPECT_SAVED', 'COMPLETED'])
   })
 })

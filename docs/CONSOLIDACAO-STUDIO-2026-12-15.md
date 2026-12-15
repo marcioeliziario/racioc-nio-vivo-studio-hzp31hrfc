@@ -16,6 +16,27 @@ Data: 2026-12-15
 5. Modo professor inicial abre janela independente de projeção, atualizada pelo estado da cena, com notas fora da região clonada; controles, próxima cena e revelação permanecem na tela de origem.
 6. Teste adicional para renderização dos diagramas e gráficos do piloto. **Não executado nesta sessão.**
 
+## Homologação isolada em 2026-12-15
+
+- PNPM `12.23.0` instalou o checkout com `pnpm install --frozen-lockfile`; o lockfile passou pela política de supply chain (433/433 entradas).
+- `pnpm test -- --run`: **46 testes passaram em 5 arquivos** após as correções.
+- `pnpm exec tsc --noEmit -p tsconfig.app.json`: **PASS**.
+- `pnpm run build`: **PASS**, com avisos já conhecidos de chunk grande e importação dinâmica ineficaz.
+- `pnpm run lint`: **PASS com 12 avisos preexistentes**, sem erro bloqueante.
+- `pnpm audit --prod`: **nenhuma vulnerabilidade conhecida** nas dependências de produção.
+- GitHub Actions no SHA `5a02fa8` executou build, TypeScript, editor e lint; a suíte completa falhou nas sete falhas investigadas. A correção local cobre essas falhas e aguarda nova execução após o push.
+- Homologação visual no navegador: **NOT RUN** nesta sessão. O launcher do Browser pane recusou a configuração por reconhecer o projeto como Skip; a cobertura foi limitada a testes automatizados, build e inspeção estática do código.
+- O fluxo audiovisual continua usando `useStudioRecorder` e `recordingFlow`; a autoria deve entregar documentos/visuais ao Estudio por uma ponte futura de `PresentationDocument` para `StudioSlide[]`, sem criar um segundo gravador.
+
+## Correções aplicadas nesta homologação
+
+- `pickMimeType` mantém um MIME padrão quando doubles de teste ou navegadores antigos não expõem `MediaRecorder.isTypeSupported`.
+- O mock do `MediaRecorder` usa função construtora compatível com Vitest 5.
+- O teste do gate dev-only separa tokens desconhecidos de tokens explícitos de falha.
+- O retry de persistência aguarda sua Promise antes de verificar ações e mantém a sequência de progresso por formato.
+
+**Decisão desta etapa:** GO para homologação automatizada isolada; NO-GO para publicação, merge, comercialização ou uso com dados reais. A validação manual em Chrome/Safari e a nova execução remota do Actions ainda são pendências.
+
 ## Advertências
 - A projeção usa uma janela do mesmo navegador, não integra ainda iPad, controle remoto, compartilhamento independente ou proteção contra acesso ao DOM pela própria máquina.
 - Os dados persistem apenas no navegador. Não há backup de servidor, sincronização entre dispositivos ou autorização específica por curso.
