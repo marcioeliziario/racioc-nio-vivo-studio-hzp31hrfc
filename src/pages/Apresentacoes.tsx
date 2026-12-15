@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ScientificVisual } from '@/components/studio/ScientificVisual'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { createPilotPresentation, visibleObjects, type PresentationDocument, type EducationalObject } from '@/lib/presentations/document'
 
@@ -50,7 +51,7 @@ function Editor({ owner }: { owner: string }) {
     const url=URL.createObjectURL(new Blob([JSON.stringify(doc,null,2)],{type:'application/json'}))
     const a=document.createElement('a');a.href=url;a.download=doc.id+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)
   }
-  const renderObject=(o:EducationalObject)=><article key={o.id} className="rounded border border-[#b5a17b] bg-white/70 p-4"><h3 className="font-serif text-xl">{o.title}</h3><p className="whitespace-pre-wrap break-words">{o.content}</p></article>
+  const renderObject=(o:EducationalObject)=><article key={o.id} className="rounded border border-[#b5a17b] bg-white/70 p-4"><h3 className="font-serif text-xl">{o.title}</h3><p className="whitespace-pre-wrap break-words">{o.content}</p><ScientificVisual object={o}/></article>
   if(present)return <section className="min-h-screen bg-[#F4EFE5] p-6 text-[#344E43]">
     <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>setPresent(false)}>Voltar ao editor</button><button className={button} onClick={()=>step>0?setStep(step-1):navigate(index-1)}>Anterior</button><button className={button} onClick={next} disabled={index===doc.scenes.length-1&&step>=maxStep}>Avançar</button><button className={button} onClick={()=>setNotes(!notes)}>Notas (somente nesta tela)</button></div>
     <div className="mx-auto mt-8 max-w-5xl"><p className="text-sm">Material em revisão · {index+1}/{doc.scenes.length}</p><h1 className="my-6 font-serif text-4xl">{scene.title}</h1><div className="grid gap-4">{visibleObjects(scene,step).map(renderObject)}</div>{notes&&<aside className="mt-6 border-t p-4 whitespace-pre-wrap">{scene.teacherNotes}</aside>}</div>
@@ -73,11 +74,11 @@ function Editor({ owner }: { owner: string }) {
         <label className="block text-sm">Título da apresentação<input className={field} value={doc.title} onChange={e=>update({title:e.target.value})}/></label>
         <label className="block text-sm">Curso<input className={field} value={doc.course} onChange={e=>update({course:e.target.value})}/></label>
         <label className="block text-sm">Núcleo<input className={field} value={doc.module} onChange={e=>update({module:e.target.value})}/></label>
-        <div className="min-h-64 rounded border bg-[#fffaf0] p-5"><input aria-label="Título da cena" className={field+' font-serif text-xl'} value={scene.title} onChange={e=>updateScene({title:e.target.value})}/><div className="mt-4 grid gap-2">{scene.objects.map(o=><button key={o.id} className={'rounded border p-3 text-left '+(selected===o.id?'border-[#527866] bg-[#e5e9df]':'border-[#b5a17b]')} onClick={()=>setSelected(o.id)}><strong>{o.title}</strong><p className="whitespace-pre-wrap break-words">{o.content}</p><small>Revelação {o.revealAt}</small></button>)}</div></div>
+        <div className="min-h-64 rounded border bg-[#fffaf0] p-5"><input aria-label="Título da cena" className={field+' font-serif text-xl'} value={scene.title} onChange={e=>updateScene({title:e.target.value})}/><div className="mt-4 grid gap-2">{scene.objects.map(o=><button key={o.id} className={'rounded border p-3 text-left '+(selected===o.id?'border-[#527866] bg-[#e5e9df]':'border-[#b5a17b]')} onClick={()=>setSelected(o.id)}><strong>{o.title}</strong><p className="whitespace-pre-wrap break-words">{o.content}</p><ScientificVisual object={o}/><small>Revelação {o.revealAt}</small></button>)}</div></div>
         <label className="block text-sm">Notas do professor<textarea className={field} rows={4} value={scene.teacherNotes} onChange={e=>updateScene({teacherNotes:e.target.value})}/></label>
       </main>
       <aside className="space-y-3"><h2 className="font-serif text-xl">Objetos</h2><div className="flex flex-wrap gap-1">{kinds.map(kind=><button key={kind} className={button} onClick={()=>{const o:EducationalObject={id:uid(),kind,title:kind,content:'',revealAt:0,references:[],reviewStatus:'em_revisao'};updateScene({objects:[...scene.objects,o]});setSelected(o.id)}}>+ {kind}</button>)}</div>
-        {object&&<><label className="block text-sm">Título<input className={field} value={object.title} onChange={e=>updateObject({title:e.target.value})}/></label><label className="block text-sm">Conteúdo<textarea className={field} rows={6} value={object.content} onChange={e=>updateObject({content:e.target.value})}/></label><label className="block text-sm">Etapa de revelação<input className={field} type="number" min={0} max={100} value={object.revealAt} onChange={e=>updateObject({revealAt:Math.max(0,Math.min(100,Math.floor(Number(e.target.value)||0)))})}/></label><label className="block text-sm">Referências (uma por linha)<textarea className={field} value={object.references.join('\n')} onChange={e=>updateObject({references:e.target.value.split('\n')})}/></label><button className={button} onClick={()=>{updateScene({objects:scene.objects.filter(o=>o.id!==selected)});setSelected('')}}>Remover objeto</button></>}
+        {object&&<><label className="block text-sm">Título<input className={field} value={object.title} onChange={e=>updateObject({title:e.target.value})}/></label><label className="block text-sm">Conteúdo<textarea className={field} rows={6} value={object.content} onChange={e=>updateObject({content:e.target.value})}/></label>{object.kind==='diagrama'&&<label className="block text-sm">Etapas (separadas por →)<textarea className={field} value={object.visual?.type==='flow'?object.visual.nodes.join(' → '):object.content} onChange={e=>updateObject({visual:{type:'flow',nodes:e.target.value.split('→').map(s=>s.trim())}})}/></label>}{object.kind==='grafico'&&<CurveFields key={object.id} object={object} update={updateObject}/>}<label className="block text-sm">Etapa de revelação<input className={field} type="number" min={0} max={100} value={object.revealAt} onChange={e=>updateObject({revealAt:Math.max(0,Math.min(100,Math.floor(Number(e.target.value)||0)))})}/></label><label className="block text-sm">Referências (uma por linha)<textarea className={field} value={object.references.join('\n')} onChange={e=>updateObject({references:e.target.value.split('\n')})}/></label><button className={button} onClick={()=>{updateScene({objects:scene.objects.filter(o=>o.id!==selected)});setSelected('')}}>Remover objeto</button></>}
       </aside>
     </div>
   </section>
@@ -85,4 +86,17 @@ function Editor({ owner }: { owner: string }) {
 export default function Apresentacoes() {
   const {user}=useStudioAuth()
   return user ? <Editor key={user.id} owner={user.id}/> : null
+}
+
+function CurveFields({object,update}:{object:EducationalObject;update:(patch:Partial<EducationalObject>)=>void}) {
+  const v=object.visual?.type==='curve'?object.visual:{type:'curve' as const,xLabel:'Eixo X',yLabel:'Eixo Y',series:[{label:'Série 1',values:[10,40,70,90]}]}
+  const [draft,setDraft]=useState(()=>JSON.stringify(v.series,null,2))
+  const [error,setError]=useState('')
+  return <div className="space-y-2">
+    <label className="block text-sm">Eixo X<input className={field} value={v.xLabel} onChange={e=>update({visual:{...v,xLabel:e.target.value}})}/></label>
+    <label className="block text-sm">Eixo Y<input className={field} value={v.yLabel} onChange={e=>update({visual:{...v,yLabel:e.target.value}})}/></label>
+    <label className="block text-sm">Séries (JSON; valores ilustrativos de 0 a 100)<textarea className={field} rows={8} value={draft} onChange={e=>setDraft(e.target.value)}/></label>
+    <button className={button} onClick={()=>{try{const series=JSON.parse(draft);if(!Array.isArray(series)||series.length<1||series.length>6||!series.every(s=>typeof s.label==='string'&&Array.isArray(s.values)&&s.values.length>=2&&s.values.length<=100&&s.values.every((n:unknown)=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100)))throw new Error();update({visual:{...v,series}});setError('')}catch{setError('Séries inválidas. Os dados anteriores foram preservados.')}}}>Aplicar dados</button>
+    {error&&<p role="alert">{error}</p>}
+  </div>
 }
