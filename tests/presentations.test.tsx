@@ -24,6 +24,16 @@ describe('editor de apresentações', () => {
     fireEvent.click(screen.getByText('Próximo / revelar'))
     expect(screen.getByText('Qual hipótese?')).toBeTruthy()
   })
+  it('renderiza diagrama e curva editável do piloto com tabela acessível', () => {
+    render(<Apresentacoes />)
+    fireEvent.click(screen.getByText('Criar demonstração clínica'))
+    fireEvent.click(screen.getByText('2. A circulação como sistema'))
+    expect(screen.getByRole('img', {name:/Retorno venoso/})).toBeTruthy()
+    fireEvent.click(screen.getByText('3. Frank-Starling: representação conceitual'))
+    expect(screen.getByRole('img', {name:'Enchimento e desempenho'})).toBeTruthy()
+    expect(screen.getByText('Tabela acessível dos dados ilustrativos')).toBeTruthy()
+  })
+
   it('não sobrescreve dados ilegíveis', () => {
     localStorage.setItem('rv-studio-presentations-v1:isolated-test-user', '{dados incompletos')
     render(<Apresentacoes />)
