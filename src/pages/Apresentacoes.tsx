@@ -74,7 +74,7 @@ export default function Apresentacoes() {
   const doc = docs.find(d => d.id === active)
   const scene = doc?.scenes.find(s => s.id === sceneId) ?? doc?.scenes[0]
   const object = scene?.objects.find(o => o.id === selected)
-  const renderVisual = (o:EducationalObject) => o.kind==='grafico' && !o.visual ? <ConceptualFrankStarlingChart/> : <ScientificVisual object={o}/>
+  const renderVisual = (o:EducationalObject) => o.kind==='grafico' && !o.visual && o.id==='curva' ? <ConceptualFrankStarlingChart/> : <ScientificVisual object={o}/>
   useEffect(() => {
     const w=projection.current
     if(!w || w.closed)return
