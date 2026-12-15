@@ -5,7 +5,10 @@
 export type ReviewStatus = 'em_revisao' | 'aprovado'
 export type ObjectKind = 'titulo' | 'texto' | 'pergunta' | 'quadro' | 'diagrama' | 'grafico'
 
+export type ScientificVisualData = { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
+
 export interface EducationalObject {
+  visual?: ScientificVisualData
   id: string
   kind: ObjectKind
   title: string
@@ -70,7 +73,7 @@ export function createPilotPresentation(): PresentationDocument {
         title: 'Frank-Starling: representação conceitual',
         teacherNotes: 'A curva é uma representação didática qualitativa, sem valores para uso clínico.',
         objects: [
-          { id: 'curva', kind: 'grafico', title: 'Enchimento e desempenho', content: 'Representação qualitativa da relação entre enchimento ventricular e desempenho cardíaco. Não é uma ferramenta clínica validada.', revealAt: 0, references: [], reviewStatus: 'em_revisao' },
+          { id: 'curva', kind: 'grafico', visual: { type: 'curve', xLabel: 'Enchimento ventricular', yLabel: 'Volume sistólico', series: [{label:'Maior contratilidade',values:[8,42,66,80,87,90]},{label:'Menor contratilidade',values:[4,20,35,45,50,52]}] }, title: 'Enchimento e desempenho', content: 'Representação qualitativa da relação entre enchimento ventricular e desempenho cardíaco. Não é uma ferramenta clínica validada.', revealAt: 0, references: [], reviewStatus: 'em_revisao' },
           { id: 'curva-pergunta', kind: 'pergunta', title: 'Para discutir', content: 'Por que mais enchimento nem sempre corresponde a melhor desempenho?', revealAt: 1, references: [], reviewStatus: 'em_revisao' },
         ],
       },
