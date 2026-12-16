@@ -27,7 +27,40 @@ O Studio é uma ferramenta privada de autoria, apresentação e produção de cu
 4. Pós-produção: evolução posterior para revisão e aprovação de takes.
 5. Publicação: contrato futuro com RV Cursos, sem integração real neste ciclo.
 
-## Fases e critérios
+## RV Presenter Control — P4
+
+O P4 inclui o módulo `RV Presenter Control`, sobre o mesmo estado canônico do apresentador. Ele não cria um segundo motor de apresentação nem altera o documento científico para efeitos temporários.
+
+### Entrada e configuração
+
+- Capturar comandos de teclado de passadores USB/Bluetooth no MacBook com Chrome/Safari.
+- Mapeamento configurável para avançar, voltar, revelar e ocultar.
+- Ignorar atalhos quando o foco estiver em input, textarea, select, contenteditable ou outro controle interativo.
+- Tela de teste pré-aula para verificar comandos recebidos e restaurar controles manuais.
+- Compatibilidade com teclas padrão; dispositivos Logitech Spotlight/Spotlight 2 ficam limitados ao que o navegador e o software do fabricante expõem.
+
+### Camada temporária de apresentação
+
+- Apontador digital, destaque, ampliação e marcações temporárias.
+- Sincronização dessas camadas com a projeção pública.
+- Ocultar temporariamente a projeção sem apagar ou alterar o documento.
+- Ampliação de imagem diagnóstica por transformação visual não destrutiva.
+- Notas privadas permanecem fora da árvore pública.
+
+### RV Remote
+
+A evolução posterior terá uma interface responsiva para celular. Conexão local, autenticação da sessão, reconexão e controle de acesso dependerão de um contrato de sessão autorizado; não serão improvisados com um canal externo ou serviço adicional.
+
+### Critérios de aceite
+
+- Passador/teclado avança, retorna e controla revelações.
+- Foco em campos não muda o slide.
+- Apontador aparece na segunda tela.
+- Ampliação não altera o arquivo original.
+- Notas nunca aparecem na projeção.
+- Offline mantém controle local; perda do canal remoto retorna aos controles do computador.
+
+O módulo fica programado após a estabilização do editor e RVDeck. A existência deste contrato não significa que a funcionalidade esteja implementada.
 
 | Fase | Estado auditado | Evidência | Próximo gate |
 |---|---|---|---|

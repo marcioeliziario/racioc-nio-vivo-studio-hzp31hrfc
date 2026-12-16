@@ -14,6 +14,9 @@
 
 - [ ] Timeline canônica para revelações, áudio e animações
 - [ ] Motion declarativo seguro e componentes clínicos
+- [ ] RV Presenter Control: passadores, mapeamento, foco seguro e teste pré-aula
+- [ ] Apontador, destaque, ampliação e marcações temporárias sincronizadas
+- [ ] RV Remote responsivo com sessão local autenticada e reconexão
 - [ ] Apresentador com duas telas homologado em Chrome/Safari
 - [ ] Coordenação global de áudio professor/projeção
 - [ ] Integração da apresentação com o gravador existente

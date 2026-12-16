@@ -13,6 +13,7 @@
 
 ## Pendências críticas
 
+- Controle físico de passadores e RV Presenter Control: planejado em P4, ainda não implementado.
 - Homologação manual em Chrome/Safari e monitor externo.
 - Ambiente privado Hostinger atualizado com a branch atual, ainda sem publicação autorizada.
 - Timeline e motion declarativos.
