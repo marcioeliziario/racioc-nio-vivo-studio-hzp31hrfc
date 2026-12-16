@@ -34,6 +34,34 @@ describe('editor de apresentações', () => {
     expect(screen.getByText('Tabela acessível dos dados ilustrativos')).toBeTruthy()
   })
 
+  it('alternates fixed canvas and portrait study without changing reveal or saved document', () => {
+    const { container } = render(<Apresentacoes />)
+    fireEvent.click(screen.getByText('Criar demonstração clínica'))
+    expect(container.querySelector('[data-rv-canvas="16:9"]')).toBeTruthy()
+    const before = localStorage.getItem('rv-studio-presentations-v1:isolated-test-user')
+    fireEvent.click(screen.getByText('Apresentar'))
+    fireEvent.click(screen.getByText('Slide 16:9'))
+    expect(container.querySelector('[data-rv-canvas="16:9"]')).toBeTruthy()
+    expect(screen.queryByText('Discussão')).toBeNull()
+    fireEvent.click(screen.getByText('Leitura vertical'))
+    expect(container.querySelector('[data-rv-canvas]')).toBeNull()
+    expect(screen.queryByText('Discussão')).toBeNull()
+    fireEvent.click(screen.getByText('Próximo / revelar'))
+    expect(screen.getByText('Discussão')).toBeTruthy()
+    fireEvent.click(screen.getByText('Slide 16:9'))
+    expect(container.querySelector('[data-rv-canvas="16:9"]')).toBeTruthy()
+    expect(screen.getByText('Discussão')).toBeTruthy()
+    expect(localStorage.getItem('rv-studio-presentations-v1:isolated-test-user')).toBe(before)
+  })
+
+  it('starts presenting at the currently selected slide', () => {
+    render(<Apresentacoes />)
+    fireEvent.click(screen.getByText('Criar demonstração clínica'))
+    fireEvent.click(screen.getByRole('button', {name:/^3\. A circulação como sistema$/}))
+    fireEvent.click(screen.getByText('Apresentar'))
+    expect(screen.getByText('Cena 3/5 · Etapa 0')).toBeTruthy()
+  })
+
   it('não sobrescreve dados ilegíveis', () => {
     localStorage.setItem('rv-studio-presentations-v1:isolated-test-user', '{dados incompletos')
     render(<Apresentacoes />)
