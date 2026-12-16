@@ -44,3 +44,7 @@ NODE_PATH=/tmp/rv-qr-decode/node_modules python scripts/qa-presenter-browser.py
 Ambos os scripts limitam URLs a loopback e criam registros de QA; nunca apontar para uma base real. Os resultados locais não substituem homologação física ou CI remota.
 
 **Gate:** GO candidata local, NO-GO publicação até ensaio e aprovação de migration no destino autorizado, backup e rollback, validação física e smoke pós-deploy.
+
+## Gate de publicação
+
+A partir de `rv-presenter-universal-homolog-01`, o controle entre dispositivos é desabilitado por padrão. A rota direta e o pareamento ficam bloqueados sem chamadas às novas coleções. Após aplicar e testar a migration 0009 com backup, rollback e validação no banco de destino, definir `VITE_RV_PRESENTER_REMOTE_ENABLED=true` na compilação e reimplantar. O Canvas, o modo leitura, o projetor e os passadores HID mantêm funcionamento independente. Para executar o QA remoto local, iniciar o Vite com essa variável em true, usando apenas um PocketBase descartável de loopback.

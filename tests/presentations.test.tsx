@@ -76,6 +76,17 @@ describe('editor de apresentações', () => {
     expect(screen.getByText('Cena 2/5 · Etapa 0')).toBeTruthy()
   })
 
+  it('mantém a apresentação local disponível sem iniciar pareamento quando o remoto está desabilitado', () => {
+    render(<Apresentacoes />)
+    fireEvent.click(screen.getByText('Criar demonstração clínica'))
+    fireEvent.click(screen.getByText('Apresentar'))
+    expect(screen.queryByRole('button', {name:'Conectar celular/tablet'})).toBeNull()
+    expect(screen.getByText(/Controle remoto entre dispositivos: aguardando/)).toBeTruthy()
+    expect(screen.getByRole('button', {name:'Configurar passador'})).toBeTruthy()
+    fireEvent.keyDown(window,{key:'PageDown'})
+    expect(screen.getByText('Cena 1/5 · Etapa 1')).toBeTruthy()
+  })
+
   it('não sobrescreve dados ilegíveis', () => {
     localStorage.setItem('rv-studio-presentations-v1:isolated-test-user', '{dados incompletos')
     render(<Apresentacoes />)

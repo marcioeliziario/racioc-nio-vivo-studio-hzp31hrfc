@@ -1,3 +1,5 @@
+import { remotePresenterEnabled } from '@/lib/presentations/releaseFlags'
+import { Link } from 'react-router-dom'
 import { useEffect,useRef,useState } from 'react'
 import { ArrowLeft, ArrowRight, Eye, EyeOff, ListRestart, LogOut, MonitorSmartphone, SkipForward } from 'lucide-react'
 import { useLocation, useNavigate } from 'react-router-dom'
@@ -13,6 +15,11 @@ const validKey=(hash:string)=> {
 const deviceName=()=>/iPad/.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Android/i.test(navigator.userAgent)?'Android':'Navegador web'
 
 export default function PresenterRemote(){
+  if(!remotePresenterEnabled) return <main className="mx-auto max-w-lg px-4 py-10 text-[#344E43]"><h1 className="font-display text-2xl font-semibold">RV Presenter</h1><p className="my-4">O controle remoto entre dispositivos ainda aguarda a configuração do servidor. Você pode apresentar e usar um passador Bluetooth ou USB no dispositivo que executa a apresentação.</p><Link className="underline" to="/apresentacoes">Voltar às apresentações</Link></main>
+  return <RemotePresenterControls/>
+}
+
+function RemotePresenterControls(){
   const location=useLocation()
   const navigate=useNavigate()
   const [key,setKey]=useState(()=>validKey(location.hash))

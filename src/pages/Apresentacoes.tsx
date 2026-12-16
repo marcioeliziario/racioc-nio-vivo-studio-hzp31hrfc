@@ -1,3 +1,4 @@
+import { remotePresenterEnabled } from '@/lib/presentations/releaseFlags'
 import { PresenterPairing } from '@/components/studio/PresenterPairing'
 import { usePresenterRemoteHost } from '@/hooks/usePresenterRemoteHost'
 import { SlideCanvas, SlideStudy } from '@/components/studio/SlideCanvas'
@@ -38,7 +39,7 @@ const emptyDoc = (): PresentationDocument => ({ schemaVersion: 1, id: uid(), tit
 const clone = <T,>(value: T): T => structuredClone(value)
 const button = 'rounded border border-[#c4cfc7] bg-white px-3 py-2 text-sm hover:bg-[#e8efe9]'
 const field = 'w-full rounded border border-[#c4cfc7] bg-white px-2 py-1.5 text-sm'
-const BUILD_VERSION = 'rv-presenter-universal-candidate'
+const BUILD_VERSION = 'rv-presenter-universal-homolog-01'
 
 function ConceptualFrankStarlingChart() {
   const points = [
@@ -155,7 +156,7 @@ export default function Apresentacoes() {
     setSceneId(doc.scenes[presenterState.sceneIndex]?.id??null)
     setStep(presenterState.revealStep)
   },[presenting,doc,presenterState.sceneIndex,presenterState.revealStep])
-  const remote=usePresenterRemoteHost(Boolean(presenting&&user&&doc&&presenterScene),presenting&&doc&&presenterScene?{
+  const remote=usePresenterRemoteHost(Boolean(remotePresenterEnabled&&presenting&&user&&doc&&presenterScene),presenting&&doc&&presenterScene?{
     slideIndex:presenterState.sceneIndex,slideCount:doc.scenes.length,revealStep:presenterStep,
     maxReveal:Math.max(0,...presenterScene.objects.map(item=>item.revealAt)),hidden:presenterState.hidden
   }:null,dispatchPresenter)
@@ -258,8 +259,9 @@ const addDoc = (pilot = false) => { const d = pilot ? { ...createPilotPresentati
           <SlideCanvas scene={presenterScene} revealStep={presenterStep} ownerId={user?.id??'local'} renderVisual={renderVisual} hidden={presenterState.hidden} overlay={presenterState.overlay} publicView fit="viewport"/>
         </EdemaControlContext.Provider>, projectionRoot)}
         {projectionError && <p role="alert" className="my-2 rounded bg-white p-2 text-red-700">{projectionError}</p>}
-        <div className={immersive?'hidden':'my-4 flex flex-wrap gap-2'}><button className={`${button} text-black`} onClick={() => dispatchPresenter('previous')}>Anterior</button><button className={`${button} text-black`} onClick={() => dispatchPresenter('advance')}>Próximo / revelar</button><button className={`${button} text-black`} disabled={studyMode} aria-pressed={pointerMode} onClick={() => setPointerMode(value => !value)}>Apontador</button><button className={`${button} text-black`} onClick={() => setTemporaryOverlay(null)}>Limpar apontamentos</button><button className={`${button} text-black`} onClick={() => dispatchPresenter('hide')}>{presenterState.hidden ? 'Mostrar projeção' : 'Ocultar projeção'}</button><button className={`${button} text-black`} onClick={openProjection}>Abrir projeção</button><button className={`${button} text-black`} onClick={() => setShowNotes(value => !value)}>{showNotes ? 'Ocultar notas' : 'Mostrar notas'}</button><button className={`${button} text-black`} aria-expanded={showRemote} onClick={()=>setShowRemote(value=>!value)}>Conectar celular/tablet{remote.session?.status==='approved'?' · conectado':''}</button><button className={`${button} text-black`} aria-expanded={showSetup} onClick={() => {setSetupLastKey('');setShowSetup(value => !value)}}>Configurar passador</button><button className={`${button} text-black`} onClick={() => setPresenting(false)}>Sair</button></div>
-        {showRemote&&!immersive&&<PresenterPairing remote={remote}/>}
+        <div className={immersive?'hidden':'my-4 flex flex-wrap gap-2'}><button className={`${button} text-black`} onClick={() => dispatchPresenter('previous')}>Anterior</button><button className={`${button} text-black`} onClick={() => dispatchPresenter('advance')}>Próximo / revelar</button><button className={`${button} text-black`} disabled={studyMode} aria-pressed={pointerMode} onClick={() => setPointerMode(value => !value)}>Apontador</button><button className={`${button} text-black`} onClick={() => setTemporaryOverlay(null)}>Limpar apontamentos</button><button className={`${button} text-black`} onClick={() => dispatchPresenter('hide')}>{presenterState.hidden ? 'Mostrar projeção' : 'Ocultar projeção'}</button><button className={`${button} text-black`} onClick={openProjection}>Abrir projeção</button><button className={`${button} text-black`} onClick={() => setShowNotes(value => !value)}>{showNotes ? 'Ocultar notas' : 'Mostrar notas'}</button>{remotePresenterEnabled && <button className={`${button} text-black`} aria-expanded={showRemote} onClick={()=>setShowRemote(value=>!value)}>Conectar celular/tablet{remote.session?.status==='approved'?' · conectado':''}</button>}<button className={`${button} text-black`} aria-expanded={showSetup} onClick={() => {setSetupLastKey('');setShowSetup(value => !value)}}>Configurar passador</button><button className={`${button} text-black`} onClick={() => setPresenting(false)}>Sair</button></div>
+        {!remotePresenterEnabled&&!immersive&&<p className="mb-3 text-xs text-white/85">Controle remoto entre dispositivos: aguardando configuração do servidor. O passador Bluetooth/USB e os controles na tela continuam disponíveis.</p>}
+        {remotePresenterEnabled&&showRemote&&!immersive&&<PresenterPairing remote={remote}/>}
         {showSetup && !immersive && <section className="mb-4 rounded bg-white p-4 text-[#344E43]">
           <h2 className="font-display text-xl font-semibold">Passador Bluetooth ou USB</h2>
           <p className="my-2 text-sm">Conecte o passador ao computador nas configurações do sistema. Se funcionar como teclado, o Studio detecta as teclas, sem instalação ou permissão adicional. Clique na área do slide para manter o foco do passador.</p>
