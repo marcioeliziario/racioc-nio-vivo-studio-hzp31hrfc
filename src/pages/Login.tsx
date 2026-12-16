@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate, useLocation } from 'react-router-dom'
 import { Lock, Mail, ShieldCheck, User } from 'lucide-react'
 import { toast } from 'sonner'
 import { useStudioAuth } from '@/context/StudioAuth'
@@ -13,13 +13,17 @@ import { describeAuthError } from '@/lib/studio/authErrors'
 const Login = () => {
   const { user, login, register, requestPasswordReset } = useStudioAuth()
   const navigate = useNavigate()
+  const location=useLocation()
+  const requested=location.state?.returnTo
+  // Do not accept arbitrary redirects or external destinations.
+  const destination=typeof requested==='string'&&/^\/controle-apresentacao(?:#chave=[0-9a-f-]{36})?$/i.test(requested)?requested:'/biblioteca'
   const [mode, setMode] = useState<'entrar' | 'criar'>('entrar')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
 
-  if (user) return <Navigate to="/biblioteca" replace />
+  if (user) return <Navigate to={destination} replace />
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
@@ -28,7 +32,7 @@ const Login = () => {
       if (mode === 'entrar') {
         await login(email, password)
         toast.success('Bem-vindo de volta ao estúdio.')
-        navigate('/biblioteca')
+        navigate(destination,{replace:true})
       } else {
         if (password.length < 8) {
           toast.error('A senha precisa ter ao menos 8 caracteres.')
@@ -36,7 +40,7 @@ const Login = () => {
         }
         await register(email, password, name)
         toast.success('Conta criada. Seus projetos ficam privados.')
-        navigate('/biblioteca')
+        navigate(destination,{replace:true})
       }
     } catch (error) {
       toast.error(describeAuthError(error))
