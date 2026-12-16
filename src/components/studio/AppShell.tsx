@@ -10,7 +10,7 @@ const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
   { to: '/apresentacoes', label: 'Apresentações', icon: FilmIcon },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
-  { to: '/controle', label: 'Controle remoto', icon: Smartphone },
+  { to: '/controle-apresentacao', label: 'Controle de slides', icon: Smartphone },
 ]
 
 export const BrandMark = ({ compact = false }: { compact?: boolean }) => (
@@ -66,6 +66,7 @@ const AppShell = () => {
             </nav>
           </div>
           <div className="flex items-center gap-3">
+            <NavLink to="/controle-apresentacao" aria-label="Controle de slides" className="rounded border p-2 text-[#344E43] md:hidden"><Smartphone className="h-4 w-4"/></NavLink>
             <span className="hidden text-right text-xs leading-tight text-muted-foreground sm:block">
               <span className="block font-medium text-foreground">
                 {user?.name || 'Professor(a)'}
@@ -79,7 +80,7 @@ const AppShell = () => {
               onClick={() => setIpadDialogOpen(true)}
             >
               <Tablet className="h-4 w-4" />
-              <span className="hidden sm:inline">Conectar iPad</span>
+              <span className="hidden sm:inline">Parear gravação</span>
             </Button>
             <Button
               variant="ghost"

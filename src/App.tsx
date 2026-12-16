@@ -1,5 +1,6 @@
 import {
   Navigate,
+  useLocation,
   Route,
   RouterProvider,
   createBrowserRouter,
@@ -17,10 +18,12 @@ import Apresentacoes from './pages/Apresentacoes'
 import Estudio from './pages/Estudio'
 import Configuracoes from './pages/Configuracoes'
 import Controle from './pages/Controle'
+import PresenterRemote from './pages/PresenterRemote'
 import NotFound from './pages/NotFound'
 
 const RequireAuth = ({ children }: { children: React.ReactNode }) => {
   const { user, isLoading } = useStudioAuth()
+  const location=useLocation()
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
@@ -31,7 +34,7 @@ const RequireAuth = ({ children }: { children: React.ReactNode }) => {
       </div>
     )
   }
-  if (!user) return <Navigate to="/entrar" replace />
+  if (!user) return <Navigate to="/entrar" replace state={{returnTo:location.pathname==='/controle-apresentacao'?location.pathname+location.hash:undefined}} />
   return <>{children}</>
 }
 
@@ -46,6 +49,7 @@ const router = createBrowserRouter(
     <>
       <Route path="/entrar" element={<Login />} />
       <Route path="/confirm-password-reset" element={<ConfirmPasswordReset />} />
+      <Route path="/controle-apresentacao" element={<RequireAuth><PresenterRemote/></RequireAuth>} />
       <Route
         element={
           <RequireAuth>
