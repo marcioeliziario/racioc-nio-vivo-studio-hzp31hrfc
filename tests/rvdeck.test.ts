@@ -104,3 +104,30 @@ describe('RVDeck', () => {
   })
 
 })
+
+it('preserva licença, referência, notas e autoria científica no v2', async () => {
+  const doc = createPilotPresentation()
+  const figure = asset()
+  figure.sha256 = await hashAsset(figure.original)
+  figure.scientific = { author:'QA', license:'Teste local', reproductionPermission:'desconhecida' }
+  const object = doc.scenes[0].objects[0]
+  object.assetId = figure.id
+  object.references = ['Referência de teste']
+  const result = await importRvDeck(await exportRvDeck(doc, [figure]))
+  expect(result.document).toEqual(doc)
+  expect(result.assets[0].metadata?.scientific).toEqual(figure.scientific)
+})
+
+it('recupera um RVDeck v1 JSON com o binário original', async () => {
+  const document = createPilotPresentation()
+  const image = asset()
+  document.scenes[0].objects[0].assetId = image.id
+  const bytes = Buffer.from(await image.original.arrayBuffer())
+  const legacy = { format:'rvdeck', version:1, document, assets:[{
+    id:image.id, kind:image.kind, mimeType:image.mimeType, filename:image.title,
+    sha256:await hashAsset(image.original), dataBase64:bytes.toString('base64'),
+  }] }
+  const result = await importRvDeck(new Blob([JSON.stringify(legacy)]))
+  expect(result.document).toEqual(document)
+  expect(Buffer.from(await result.assets[0].original.arrayBuffer())).toEqual(bytes)
+})

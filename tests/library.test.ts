@@ -32,3 +32,12 @@ describe('RV Library IndexedDB', () => {
     await expect(validateAssetFile(new Blob(['script'], {type:'image/png'}), 'image')).rejects.toThrow('conteúdo')
   })
 })
+
+it('aborta apenas recursos novos se o documento não couber no armazenamento', async () => {
+  const prior = await library.add('qa', png(), {kind:'image', title:'Anterior'})
+  await expect(library.addMany('qa', [
+    {file:png(), input:{kind:'image', title:'Duplicado'}},
+    {file:audio(), input:{kind:'audio', title:'Novo'}},
+  ], () => { throw new Error('quota') })).rejects.toThrow('quota')
+  expect(await library.list('qa')).toEqual([prior])
+})

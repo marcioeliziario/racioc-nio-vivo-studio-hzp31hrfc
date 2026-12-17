@@ -143,7 +143,7 @@ export const createLibrary = () => ({
     await requestResult(store.add(asset))
     return toAssetMeta(asset)
   },
-  async addMany(ownerId: string, entries: Array<{ file: Blob; input: Partial<LibraryAsset> & Pick<LibraryAsset, 'kind' | 'title'> }>): Promise<LibraryAssetMeta[]> {
+  async addMany(ownerId: string, entries: Array<{ file: Blob; input: Partial<LibraryAsset> & Pick<LibraryAsset, 'kind' | 'title'> }>, beforeCommit?: (assets: LibraryAssetMeta[]) => () => void): Promise<LibraryAssetMeta[]> {
     const prepared = []
     for (const entry of entries) { await validateAssetFile(entry.file, entry.input.kind); prepared.push({ ...entry, digest: await sha256(entry.file) }) }
     const db = await openDb()
@@ -157,7 +157,21 @@ export const createLibrary = () => ({
       const asset: LibraryAsset = { schemaVersion: 1, id: id(), ownerId, sha256: digest, kind: input.kind, mimeType: file.type, sizeBytes: file.size, title: input.title, description: input.description ?? '', category: input.category ?? 'Sem categoria', tags: input.tags ?? [], course: input.course ?? '', theme: input.theme ?? '', favorite: input.favorite ?? false, originType: input.originType ?? 'outra', scientificReview: input.scientificReview ?? 'pendente', scientific: input.scientific ?? defaultScientificMetadata(), original: file, createdAt: timestamp, updatedAt: timestamp }
       results.push(toAssetMeta(await requestResult(store.add(asset)).then(() => asset)))
     }
-    await new Promise<void>((resolve, reject) => { transaction.oncomplete = () => resolve(); transaction.onerror = () => reject(transaction.error ?? new Error('Falha ao persistir recursos')); transaction.onabort = () => reject(transaction.error ?? new Error('Importação cancelada')) })
+    // Keep IndexedDB abortable until the synchronous document write succeeds.
+    let restore: (() => void) | undefined
+    try {
+      restore = beforeCommit?.(results)
+    } catch (error) {
+      transaction.abort()
+      throw error
+    }
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error ?? new Error('Importação cancelada'))
+    }).catch(error => {
+      restore?.()
+      throw error
+    })
     return results
   },
   async list(ownerId: string): Promise<LibraryAssetMeta[]> {
