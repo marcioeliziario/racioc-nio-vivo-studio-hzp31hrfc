@@ -127,7 +127,7 @@ const drawSlide = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: Sc
 
   drawBackground(ctx, w, h, frame.slide.background)
 
-  if (useScreen && sources.screen) {
+  if (useScreen && sources.screen && sources.screen.readyState >= 2 && sources.screen.videoWidth > 0) {
     const video = sources.screen
     const vw = video.videoWidth || 1280
     const vh = video.videoHeight || 720
@@ -159,7 +159,7 @@ const drawSlide = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: Sc
 const drawCamera = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: SceneOptions) => {
   const { frame, sources, aspect } = opts
   const video = sources.camera
-  if (!video || !frame.camera.visible) return
+  if (!video || !frame.camera.visible || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
   const vw = video.videoWidth || 1280
   const vh = video.videoHeight || 720
   if (!vw || !vh) return
@@ -376,7 +376,7 @@ export const drawFrame = (
   ctx.save()
   ctx.clearRect(0, 0, w, h)
 
-  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera) {
+  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera && opts.sources.camera.readyState >= 2 && opts.sources.camera.videoWidth > 0) {
     drawBackground(ctx, w, h, 'marca')
     const video = opts.sources.camera
     const vw = video.videoWidth || 1280
@@ -401,7 +401,7 @@ export const drawFrame = (
 
   annotations?.draw(ctx, w, h)
   drawPrompt(ctx, w, h, opts)
-  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera) {
+  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera && opts.sources.camera.readyState >= 2 && opts.sources.camera.videoWidth > 0) {
     // Nesse modo as camadas normais não foram compostas: título e logomarca
     // ainda precisam aparecer sobre a câmera em tela cheia.
     drawTitle(ctx, w, h, opts)
