@@ -108,7 +108,7 @@ function edema(ctx:CanvasRenderingContext2D,state:TissueState,depth:number,x:num
   text(ctx,label,x,y+170*scale,w,12,true)
   text(ctx,disclaimer,x,y+170*scale+labelH,w,11)
 }
-function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<string,HTMLImageElement>,paint?:PlaybackPaint) {
+function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<string,HTMLImageElement>,audio:Map<string,Blob>,paint?:PlaybackPaint) {
   ctx.fillStyle='#F4EFE5';ctx.fillRect(0,0,W,H)
   if(text(ctx,frame.title,32,24,W-64,32,true,false)>76)throw Error('Título excede a altura do quadro.')
   text(ctx,frame.title,32,24,W-64,32,true)
@@ -129,15 +129,17 @@ function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<str
     const contentH=text(ctx,object.content,px,py,pw,18,false,false)
     const flow=object.visual?.type==='flow'?object.visual.nodes.join(' → '):null
     const flowH=flow?text(ctx,flow,px,py,pw,16,true,false)+8:0
-    const captionH=object.assetId&&object.assetCaption?text(ctx,object.assetCaption,px,py,pw,14,false,false)+4:0
-    const hasImage=Boolean(object.assetId), hasCurve=object.visual?.type==='curve', hasEdema=isTissueObject(object)
+    const captionH=object.assetId&&images.has(object.assetId)&&object.assetCaption?text(ctx,object.assetCaption,px,py,pw,14,false,false)+4:0
+    const hasAudio=Boolean(object.assetId&&audio.has(object.assetId)), hasImage=Boolean(object.assetId&&images.has(object.assetId)), hasCurve=object.visual?.type==='curve', hasEdema=isTissueObject(object)
     if(hasImage&&(hasCurve||hasEdema)||hasCurve&&hasEdema)throw Error('Imagem e visualização na mesma caixa não suportados nesta etapa.')
     let cy=py
-    const used=titleH+contentH+flowH+captionH+(titleH?4:0)+(contentH?4:0)
+    const audioH=hasAudio?text(ctx,object.assetCaption||'Áudio didático',px,py,pw,14,true,false)+4:0
+    const used=titleH+contentH+flowH+captionH+audioH+(titleH?4:0)+(contentH?4:0)
     if(used>ph || ((hasImage||hasCurve||hasEdema)&&ph-used<60))throw Error('Conteúdo excede a área; ajuste o layout antes de gravar.')
     cy+=text(ctx,object.title,px,cy,pw,18,true)+(titleH?4:0)
     cy+=text(ctx,object.content,px,cy,pw,18)+(contentH?4:0)
     if(flow)cy+=text(ctx,flow,px,cy,pw,16,true)+8
+    if(hasAudio)cy+=text(ctx,object.assetCaption||'Áudio didático',px,cy,pw,14,true)+4
     if(hasImage){const img=images.get(object.assetId!)!;const ih=y+h-12-cy-captionH;imageObject(ctx,object,img,px,cy,pw,ih);cy+=ih+4;text(ctx,object.assetCaption??'',px,cy,pw,14)}
     if(object.visual?.type==='curve')curve(ctx,object.visual,px,cy,pw,y+h-12-cy)
     if(hasEdema){const sample=paint?.tissue(object.id)??{state:restingTissue(),depth:0};edema(ctx,sample.state,sample.depth,px,cy,pw,y+h-12-cy)}
@@ -147,6 +149,8 @@ function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<str
 export interface NativeRecordingDeck {
   title:string
   frames:{title:string;sceneId:string;revealStep:number;image:HTMLImageElement;url:string}[]
+  audioClips:Map<string,Blob>
+  visibleAudio: (index:number)=>{id:string;title:string}[]
   liveCanvas:HTMLCanvasElement
   playback:ReturnType<typeof createNativePlayback<NativeFrame>>
   dispose:()=>void
@@ -155,15 +159,16 @@ async function loadImage(url:string):Promise<HTMLImageElement>{
   const image=new Image();image.src=url;await image.decode();return image
 }
 export async function prepareNativeRecording(doc:PresentationDocument, getAsset:(id:string)=>Promise<LibraryAsset|null>, progress:(done:number,total:number)=>void=()=>{}):Promise<NativeRecordingDeck>{
-  const frames=planNativeFrames(doc),images=new Map<string,HTMLImageElement>(),assetUrls:string[]=[],urls:string[]=[]
+  const frames=planNativeFrames(doc),images=new Map<string,HTMLImageElement>(),audio=new Map<string,Blob>(),assetUrls:string[]=[],urls:string[]=[]
   let playback:NativeRecordingDeck['playback']|undefined
-  const dispose=()=>{playback?.dispose();urls.splice(0).forEach(url=>URL.revokeObjectURL(url));assetUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));images.clear()}
+  const dispose=()=>{playback?.dispose();urls.splice(0).forEach(url=>URL.revokeObjectURL(url));assetUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));images.clear();audio.clear()}
   try {
     let decodedPixels=0
     for(const id of new Set(frames.flatMap(f=>f.objects.flatMap(o=>o.assetId?[o.assetId]:[])))){
       const asset=await getAsset(id)
       if(!asset)throw Error('Recurso ausente na biblioteca local.')
-      if(asset.kind!=='image')throw Error('Áudio incorporado ainda não é suportado nesta fonte. Use o compartilhamento de tela.')
+      if(asset.kind==='audio'){if(!asset.original?.size)throw Error('Áudio incorporado vazio ou indisponível.');audio.set(id,asset.original);continue}
+      if(asset.kind!=='image')throw Error('Tipo de recurso não suportado.')
       const url=URL.createObjectURL(asset.original);assetUrls.push(url)
       const image=await loadImage(url);decodedPixels+=image.naturalWidth*image.naturalHeight
       if(decodedPixels>50_000_000)throw Error('Imagens excedem o limite inicial de memória. Reduza a resolução ou divida a aula.')
@@ -174,16 +179,17 @@ export async function prepareNativeRecording(doc:PresentationDocument, getAsset:
     ctx.scale(2,2)
     const output:NativeRecordingDeck['frames']=[]
     for(const frame of frames){
-      try {drawFrame(ctx,frame,images)}catch(error){throw Error(`“${frame.title}”: ${(error as Error).message}`)}
+      try {drawFrame(ctx,frame,images,audio)}catch(error){throw Error(`“${frame.title}”: ${(error as Error).message}`)}
       const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Falha ao preparar quadro.')),'image/png'))
       const url=URL.createObjectURL(blob);urls.push(url)
       output.push({title:frame.title,sceneId:frame.sceneId,revealStep:frame.revealStep,url,image:await loadImage(url)})
       progress(output.length,frames.length)
     }
     // Reuse the same validated raster canvas as a live source for both compositor aspects.
-    playback=createNativePlayback(frames,(frame,paint)=>drawFrame(ctx,frame,images,paint))
+    playback=createNativePlayback(frames,(frame,paint)=>drawFrame(ctx,frame,images,audio,paint))
     playback.render(performance.now(),true)
-    return {title:doc.title,frames:output,liveCanvas:canvas,playback,dispose}
+    return {title:doc.title,frames:output,liveCanvas:canvas,playback,dispose,audioClips:audio,
+      visibleAudio:index=>Array.from(new Map((frames[index]?.objects??[]).flatMap(o=>o.assetId&&audio.has(o.assetId)?[[o.assetId,{id:o.assetId,title:o.assetCaption||o.title||'Áudio didático'}] as const]:[])).values())}
   }catch(error){dispose();throw error}
 
 }
