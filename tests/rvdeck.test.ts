@@ -2,7 +2,8 @@
 import { zipSync, unzipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { createPilotPresentation } from '@/lib/presentations/document'
-import { exportRvDeck, importRvDeck } from '@/lib/presentations/rvdeck'
+import { buildRecordingFrames } from '@/lib/presentations/recordingBridge'
+import { exportRvDeck, importRvDeck, RVDECK_LIMITS } from '@/lib/presentations/rvdeck'
 import { hashAsset, type LibraryAsset } from '@/lib/presentations/library'
 
 const asset = (): LibraryAsset => ({
@@ -38,4 +39,68 @@ describe('RVDeck', () => {
     const malformed = zipSync({ ...parsed, 'manifest.json': new TextEncoder().encode(JSON.stringify(manifest)) })
     await expect(importRvDeck(new Blob([malformed], { type: 'application/vnd.raciocinio-vivo.rvdeck+zip' }))).rejects.toThrow('Hash do manifesto')
   })
+
+  it('roundtrips the public composition and keeps teacher-only data out of recording frames', async () => {
+    const document = createPilotPresentation()
+    const original = asset()
+    original.sha256 = await hashAsset(original.original)
+    const object = document.scenes[0].objects[0]
+    Object.assign(object, {
+      assetId: original.id, assetCaption: 'Figura clínica', assetOpacity: 0.7,
+      assetRotation: 15, assetScale: 1.2, assetLayer: 2,
+      layout: { x: 10, y: 20, width: 40, height: 30 },
+      annotation: { type: 'arrow', x: 12, y: 15 },
+      motion: { enter: 'fade', durationMs: 200 },
+      references: ['PRIVATE_REFERENCE'],
+    })
+    document.scenes[0].teacherNotes = 'PRIVATE_TEACHER_NOTE'
+    const recovered = await importRvDeck(await exportRvDeck(document, [original]))
+    expect(recovered.document.scenes[0].teacherNotes).toBe('PRIVATE_TEACHER_NOTE')
+    const frames = buildRecordingFrames(recovered.document)
+    expect(frames).toEqual(buildRecordingFrames(document))
+    expect(frames[0].objects[0]).toMatchObject({
+      assetId: original.id, assetOpacity: 0.7, assetRotation: 15, assetLayer: 2,
+      layout: object.layout, annotation: object.annotation, motion: object.motion,
+    })
+    expect(JSON.stringify(frames)).not.toContain('PRIVATE_TEACHER_NOTE')
+    expect(JSON.stringify(frames)).not.toContain('PRIVATE_REFERENCE')
+    expect(frames.filter(frame => frame.sceneId === 'abertura').map(frame => frame.revealStep)).toEqual([0, 1, 2])
+    frames[0].objects[0].layout!.x = 99
+    expect(recovered.document.scenes[0].objects[0].layout!.x).toBe(10)
+  })
+
+  it('rejects a modified document even when the manifest is unchanged', async () => {
+    const deck = await exportRvDeck(createPilotPresentation(), [])
+    const files = unzipSync(new Uint8Array(await deck.arrayBuffer()))
+    const doc = JSON.parse(new TextDecoder().decode(files['document.json']))
+    doc.title = 'Título adulterado'
+    files['document.json'] = new TextEncoder().encode(JSON.stringify(doc))
+    await expect(importRvDeck(new Blob([zipSync(files)]))).rejects.toThrow('Hash do documento')
+  })
+
+  it('rejects oversized declared entries before inflating them', async () => {
+    const archive = zipSync({ 'document.json': new Uint8Array(RVDECK_LIMITS.maxDocumentBytes + 1) })
+    await expect(importRvDeck(new Blob([archive]))).rejects.toThrow('limites de descompactação')
+  })
+
+  it('rejects unexpected entries and excessive entry counts', async () => {
+    const deck = await exportRvDeck(createPilotPresentation(), [])
+    const files = unzipSync(new Uint8Array(await deck.arrayBuffer()))
+    await expect(importRvDeck(new Blob([zipSync({ ...files, extra: new Uint8Array([1]) })]))).rejects.toThrow('entradas inesperadas')
+    const extra = Object.fromEntries(Array.from({length: RVDECK_LIMITS.maxEntries}, (_, i) => ['extra-' + i, new Uint8Array([1])]))
+    await expect(importRvDeck(new Blob([zipSync({ ...files, ...extra })]))).rejects.toThrow('excesso')
+  })
+
+  it('still opens earlier v2 packages without a document hash', async () => {
+    const document = createPilotPresentation()
+    const deck = await exportRvDeck(document, [])
+    const files = unzipSync(new Uint8Array(await deck.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']))
+    delete manifest.documentSha256
+    delete manifest.manifestSha256
+    manifest.manifestSha256 = await hashAsset(new Blob([JSON.stringify(manifest)]))
+    files['manifest.json'] = new TextEncoder().encode(JSON.stringify(manifest))
+    expect((await importRvDeck(new Blob([zipSync(files)]))).document).toEqual(document)
+  })
+
 })
