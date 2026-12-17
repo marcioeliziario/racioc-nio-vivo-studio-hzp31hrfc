@@ -2,89 +2,76 @@
 
 Data: 2026-12-16
 
-## Estado entregue
-
-### Homologação Hostinger
+## Estado atualmente servido
 
 - URL: https://gracious-teal-wren-32.hostingersite.com
-- Rota principal: `/apresentacoes`
-- Branch efetivamente configurada: `codex/studio-hostinger-homolog-20261216`
-- Commit efetivamente servido pela última build Hostinger: `d62cb125186797ad283c0c388b6ac06e530d1d37`
-- Build Hostinger: `01a27fb5-f46b-7db2-a869-8fd950b396b5`
-- Node: 22; Vite; saída `dist`; `npm run build`
-- HTTPS: ativo; CDN: ativo
-- Git auto-deploy: ativo para a branch de homologação
+- Branch configurada: `codex/studio-hostinger-homolog-20261216`
+- Último commit confirmado pelo deployment Hostinger antes desta documentação: `d62cb125186797ad283c0c388b6ac06e530d1d37`
+- Build UUID: `01a27fb5-f46b-7db2-a869-8fd950b396b5`
+- Node.js 22, Vite, `npm run build`, saída `dist`.
+- HTTPS e CDN ativos.
 
-A fonte confiável do commit servido é a resposta `hosting_get-deployment`, em `build.options.source_options.commit.hash`. Não usar a versão exibida na UI para inferir o SHA; a UI só deve mostrar um identificador amigável. Para conferir:
+### Como conferir o SHA servido
 
-```bash
-gh api repos/marcioeliziario/racioc-nio-vivo-studio-hzp31hrfc/branches/codex/studio-hostinger-homolog-20261216
-```
-
-No Hostinger, consultar o deployment do domínio e comparar `source_options.commit.hash` com o SHA remoto da branch:
+Não confie em um identificador fixo dentro da aplicação. Consulte o deployment Hostinger:
 
 ```bash
-git ls-remote --heads origin codex/studio-hostinger-homolog-20261216
+# GitHub: SHA atual da branch
+ git ls-remote --heads origin codex/studio-hostinger-homolog-20261216
 ```
 
-### Rollback
+Depois, consulte `hosting_get-deployment` no domínio. O valor autoritativo é:
 
-Antes da homologação, o domínio estava em:
+```text
+build.options.source_options.commit.hash
+```
 
-- branch `codex/studio-cloudflare-homolog-20261214`;
-- commit `a90d0fc0bd53e24ce5d96d1253430a3f9fd83d3a`;
-- build `01a276e8-5b33-7fae-ab73-1fa3945e684f`.
+Compare esse hash com o SHA retornado pelo GitHub. O build UUID, branch e commit devem ser registrados no relatório de cada implantação.
 
-Para rollback, preservar a branch/commit anterior no GitHub e trocar a fonte Git do site no hPanel para a branch anterior, ou iniciar um deploy controlado daquela branch. Validar o hash retornado pelo Hostinger após o build. Não usar `reset --hard`, `clean`, force push ou excluir branches para rollback.
-
-## Arquitetura atual
+## Arquitetura
 
 - React + Vite + TypeScript.
-- Autenticação e dados remotos existentes continuam no PocketBase/Skip.
-- `PresentationDocument` é a fonte canônica das apresentações.
-- `Apresentacoes.tsx` oferece criação, edição, cenas, objetos, notas, revelação, RVDeck, projeção e RV Library.
-- `recordingBridge.ts` deriva frames públicos para o gravador sem notas privadas/referências.
-- `useStudioRecorder` e `recordingFlow` são o gravador existente; não há segundo gravador.
-- RV Library usa IndexedDB para Blobs originais e metadados; localStorage ainda armazena cópias JSON de apresentações legadas.
-- RVDeck v2 é ZIP com `manifest.json`, `document.json` e `assets/`; importação v1 JSON/Base64 é legada.
-- Presenter Control integrado ao candidato inclui teclado, revelar, projeção, overlays e proteção de foco, mas a integração publicada foi validada principalmente por testes e não por hardware físico.
+- Auth e dados remotos existentes: PocketBase/Skip.
+- Fonte canônica de autoria: `PresentationDocument`.
+- Editor/presentação: `src/pages/Apresentacoes.tsx`.
+- Biblioteca local: `src/lib/presentations/library.ts`, IndexedDB `rv-studio-library`.
+- RVDeck: `src/lib/presentations/rvdeck.ts`, ZIP v2 e leitura legada v1 JSON/Base64.
+- Gravação: `useStudioRecorder`, `recordingFlow` e `recordingBridge`.
+- Presenter: `presenterControl.ts`, integrado na branch candidata de homologação; remoto por iPad ainda incompleto.
 
-## Persistência e cuidados
+## Persistência
 
 ### localStorage
 
-A lista de documentos legada usa chave por usuário:
+Apresentações legadas são mantidas em:
 
 ```text
 rv-studio-presentations-v1:<userId>
 ```
 
-Ela contém JSON de apresentações, não Blobs. Não limpar essa chave indiscriminadamente. Antes de recuperação, exportar JSON e preservar o valor bruto.
+O valor é JSON; não contém Blobs. Não apagar essa chave sem exportar uma cópia.
 
 ### IndexedDB
 
-A RV Library usa banco local versionado `rv-studio-library` com stores de assets e presentations. Assets guardam o Blob original, SHA-256, MIME e metadados. Apresentações também são copiadas para verificar referências mesmo quando não estão abertas.
+O banco `rv-studio-library` tem stores `assets` e `presentations`.
 
-Cuidados:
+- `assets`: original Blob, MIME, tamanho, SHA-256, metadados científicos, licença e permissões.
+- `presentations`: cópia dos documentos do usuário para verificar referências mesmo quando não estão abertos.
+- `ownerId`: isolamento lógico por usuário.
+- `DB_VERSION = 1`: futuras migrações precisam incrementar a versão e preservar stores existentes.
 
-- IndexedDB é específico ao perfil/origem do navegador.
-- Limpar dados do site pode apagar recursos e cópias locais.
-- O backup portátil é RVDeck; um JSON sem Blobs não é backup completo.
-- Exclusão de asset referenciado deve ser bloqueada.
-- Importações RVDeck são validadas antes de gravar; a integração P6 usa `addMany` transacional para os assets.
-- Não abrir DevTools e executar limpeza de IndexedDB sem backup/exportação e autorização.
+IndexedDB pertence ao perfil/origem do navegador e pode ser removido pelo usuário, pelo navegador ou por política de armazenamento. O backup completo é RVDeck; JSON sem Blobs não é backup completo.
 
-### Recuperação
+## Cuidados de exclusão e recuperação
 
-1. Exportar a apresentação JSON ou RVDeck quando possível.
-2. Preservar o perfil do navegador e o arquivo exportado.
-3. Reabrir o Studio na mesma origem e usuário.
-4. Importar RVDeck para recuperar documento e recursos.
-5. Se a biblioteca estiver indisponível, não remover referências do documento automaticamente.
+1. Exportar JSON/RVDeck antes de qualquer recuperação.
+2. Não limpar localStorage ou IndexedDB indiscriminadamente.
+3. Recursos referenciados por qualquer apresentação não devem ser excluídos.
+4. Importação RVDeck valida o pacote antes de persistir; a integração usa lote transacional para recursos.
+5. Falha parcial não deve adicionar apresentação incompleta.
+6. IDs de documento, cenas, objetos e recursos importados devem ser remapeados quando necessário.
 
 ## Comandos locais
-
-No checkout:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -95,13 +82,13 @@ pnpm run lint
 pnpm audit --prod
 ```
 
-Servidor local:
+Desenvolvimento local:
 
 ```bash
 pnpm run dev -- --host 127.0.0.1
 ```
 
-Rotas principais:
+Rotas:
 
 - `/entrar`
 - `/biblioteca`
@@ -112,72 +99,69 @@ Rotas principais:
 
 ## Testes reproduzíveis
 
-A suíte atual inclui:
+- `tests/presentations.test.tsx`: criar, editar, salvar, reabrir, notas e revelação.
+- `tests/library.test.ts`: IndexedDB, hash, deduplicação, isolamento, áudio e exclusão referenciada.
+- `tests/rvdeck.test.ts`: round-trip, integridade, v1/v2 e falhas de pacote.
+- `tests/presenterControl.test.ts`: comandos, foco editável, overlays e hide.
+- `tests/recordingBridge.test.ts`: frames públicos sem notas/referências.
+- `tests/recordingFlow.test.ts` e `tests/useStudioRecorder.test.ts`: gravação, falhas parciais e recuperação.
 
-- `tests/presentations.test.tsx`: criação, edição, persistência local, notas, revelação e visuais;
-- `tests/library.test.ts`: IndexedDB, SHA-256, deduplicação, isolamento, áudio e exclusão referenciada;
-- `tests/rvdeck.test.ts`: round-trip e falhas RVDeck;
-- `tests/recordingBridge.test.ts`: frames públicos sem notas/referências e cópia de visuais;
-- `tests/presenterControl.test.ts`: mapping, foco editável, reveal, overlay e ocultação;
-- `tests/recordingFlow.test.ts` e `tests/useStudioRecorder.test.ts`: recuperação e gravador por aspecto.
-
-Exemplo de teste isolado:
+Teste focal:
 
 ```bash
-pnpm vitest run --run tests/library.test.ts tests/rvdeck.test.ts tests/presentations.test.tsx
+pnpm vitest run --run tests/presentations.test.tsx tests/library.test.ts tests/rvdeck.test.ts
 ```
 
-## Fluxos disponíveis
+## Funcionalidades conhecidas
 
-Implementados e testados principalmente de forma automatizada:
+Implementadas/parcialmente validadas:
 
-- criar apresentação;
-- editar título, cenas, objetos e notas;
-- salvar e reabrir no mesmo perfil;
-- importar JSON;
-- importar RVDeck v1/v2;
-- exportar JSON/RVDeck;
-- biblioteca com imagens/áudios, hash, preview, metadados, favoritos e filtros;
+- criação e edição de apresentações;
+- persistência local;
+- importação/exportação JSON;
+- importação/exportação RVDeck v1/v2;
+- RV Library com imagens e áudio;
 - gráficos, diagramas e simulação de edema;
-- apresentação com revelação progressiva;
-- projeção externa React;
+- revelação progressiva;
+- projeção externa e notas privadas;
 - Presenter Control por teclado;
-- ponte para gravação existente.
+- gravação 16:9/9:16 e bridge público.
 
-## Defeitos e incompletudes conhecidas
+## Defeitos e incompletudes
 
-- Exclusão de apresentações ainda não tem uma experiência completa de UI; excluir assets referenciados é protegido.
-- Editor visual ainda não é um canvas profissional com drag-and-drop, agrupamento, alinhamento e recorte visual.
-- Motion tem contrato inicial, não timeline completa.
-- Áudio local existe, mas coordenação global professor/projeção não está conectada integralmente aos players.
-- RV Remote por celular/iPad e reconexão real não estão concluídos.
-- Homologação manual em duas janelas, Safari, HDMI e passador físico não foi concluída.
-- Console publicado ainda registra falha de `https://api.goskip.dev/v1/projects/config/public`; auth-refresh e APIs internas responderam.
-- O arquivo editorial `RV_IC_02_Avaliacao_Clinica_Inicial.html` não está no repositório; não há apresentação J.B.O. definitiva publicada.
-- O artefato local `artifacts/RV_IC_Modulo_1_demo.rvdeck` permanece não rastreado no checkout e não foi incluído no Git/branch para evitar publicar binário sem decisão explícita.
-- Build Hostinger registrou vulnerabilidades npm no ambiente remoto, enquanto `pnpm audit --prod` local não encontrou vulnerabilidades na candidata; investigar diferença de lockfile/instalação antes de tratar como resolvida.
+- Exclusão de apresentações pela interface não está concluída.
+- Importação RVDeck foi corrigida em branch posterior à versão originalmente servida; verificar o SHA do build antes de diagnosticar o site.
+- Editor visual ainda não oferece canvas completo com arrastar, agrupamento e alinhamento.
+- Motion não possui timeline completa.
+- Coordenação global de áudio professor/projeção ainda não está conectada a todos os players.
+- RV Remote/iPad, passador físico, Safari, HDMI e teste em duas telas não foram homologados nesta sessão.
+- O arquivo clínico `RV_IC_02_Avaliacao_Clinica_Inicial.html` não está no checkout.
+- A chamada pública do Skip pode falhar, embora auth-refresh e endpoints internos tenham respondido na homologação.
+- A instalação npm do Hostinger reportou vulnerabilidades no ambiente remoto mesmo quando `pnpm audit --prod` local passou; investigar discrepância de instalação/lockfile.
 
-## Dependências externas ao repositório
+## Branches e worktrees externos
 
-- Conta Hostinger e configuração Git auto-deploy.
-- PocketBase/Skip remoto e credenciais fornecidas pelo ambiente.
-- Navegador com IndexedDB, Web Crypto, Blob, BroadcastChannel e pop-ups.
-- Câmera, microfone e MediaRecorder para gravação.
-- Browser/OS para segunda janela e monitor externo.
-- Hardware de passador USB/Bluetooth, se usado.
+Há branches de desenvolvimento e ensaio fora da branch integrada, incluindo Presenter, RVDeck v2, Studio 1C, recording workspace, Labs e rollback. Antes de integrar qualquer uma, comparar ancestralidade, testes, alterações em `Apresentacoes.tsx` e dependências. Não aplicar commits antigos cegamente.
 
-Não foram encontrados segredos rastreados no repositório. Arquivos `.env*` são ignorados; não copiar valores de ambiente para o Git.
+## Deploy e rollback
 
-## Estado dos worktrees
+O deploy Hostinger de uma branch existente substitui o conteúdo do domínio. Antes de publicar:
 
-- Branch integrada: contém diff local concorrente do RVDeck v2 e não deve ser limpa sem preservar o trabalho.
-- Branch Hostinger: `d62cb125186797ad283c0c388b6ac06e530d1d37` publicado anteriormente; sem novas alterações locais após o commit de versão, exceto o artefato não rastreado.
-- Branches Presenter/RVDeck de desenvolvimento existem no GitHub e devem ser revisadas antes de qualquer merge.
+1. Registrar branch, SHA e build atual.
+2. Confirmar que o destino é o domínio autorizado.
+3. Rodar testes/build local e Actions.
+4. Fazer deploy explícito pelo Git/Hostinger.
+5. Consultar o build UUID até `completed` ou `failed`.
+6. Revalidar URL, rota `/entrar`, auth-refresh e `/apresentacoes`.
+7. Em rollback, restaurar a branch/commit anterior pela configuração Git da hospedagem; não usar force push ou apagar dados.
 
-## GitHub Actions e deploy
+## Arquivos sensíveis e externos
 
-A branch de homologação deve passar pelo workflow `Studio - homologacao isolada`. Depois do push, confira o run no GitHub e o hash do build no Hostinger. O deploy sobrescreve o conteúdo do domínio; sempre registrar branch, commit, build UUID e rollback antes da operação.
+- Não foram encontrados segredos rastreados no repositório.
+- `.env*` é ignorado; nunca copiar valores para o Git.
+- Dependências externas: Hostinger, GitHub, PocketBase/Skip, navegador com IndexedDB/Web Crypto/Blob/MediaRecorder/BroadcastChannel, câmera/microfone e eventual hardware HID.
+- O artefato local `artifacts/RV_IC_Modulo_1_demo.rvdeck` não deve ser adicionado automaticamente sem revisão de tamanho e conteúdo.
 
-## Decisão atual
+## Estado de transferência
 
-A versão publicada é adequada para avaliação pessoal dos fluxos básicos e revisão técnica. Não está pronta para declarar todos os fluxos presenciais, áudio, passador, RV Remote, pós-produção ou publicação comercial como concluídos.
+O Studio pode ser executado, testado e publicado por branch controlada, mas não deve ser tratado como produto comercial ou como ferramenta presencial totalmente homologada. O próximo agente deve verificar o SHA servido, executar a suíte, revisar o estado da branch e corrigir exclusão/importação antes de novas funcionalidades.
