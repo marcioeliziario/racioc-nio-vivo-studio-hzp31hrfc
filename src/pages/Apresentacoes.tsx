@@ -4,7 +4,7 @@ import { usePresenterRemoteHost } from '@/hooks/usePresenterRemoteHost'
 import { SlideCanvas, SlideStudy } from '@/components/studio/SlideCanvas'
 import { getSlideLayout, clampSlideRect, type SlideRect } from '@/lib/presentations/slideLayout'
 import { EdemaControlContext, type EdemaState } from '@/components/studio/EdemaSimulation'
-import { bindPresenterKey, canHandlePresenterKey, commandForKey, defaultPresenterMapping, initialPresenterState, normalizePresenterMapping, reducePresenter, type PresenterCommand, type PresenterMapping, type PresenterOverlay, type PresenterState } from '@/lib/presentations/presenterControl'
+import { bindPresenterKey, canHandlePresenterKey, commandForKey, defaultPresenterMapping, initialPresenterState, readPresenterMapping, reducePresenter, type PresenterCommand, type PresenterMapping, type PresenterOverlay, type PresenterState } from '@/lib/presentations/presenterControl'
 import { createPortal } from 'react-dom'
 import { createLibrary, type LibraryAssetMeta } from '@/lib/presentations/library'
 import { exportRvDeck, importRvDeck } from '@/lib/presentations/rvdeck'
@@ -89,7 +89,7 @@ export default function Apresentacoes() {
   }, [])
   const studyMode = !immersive && (displayMode === 'study' || (displayMode === 'auto' && portraitPhone))
   const [presenterState, setPresenterState] = useState<PresenterState>(initialPresenterState())
-  const [mapping, setMapping] = useState<PresenterMapping>(() => { try { return normalizePresenterMapping(JSON.parse(localStorage.getItem('rv-presenter-keymap-v1') ?? 'null')) } catch { return defaultPresenterMapping } })
+  const [mapping, setMapping] = useState<PresenterMapping>(readPresenterMapping)
   const [showSetup, setShowSetup] = useState(false)
   const [showRemote,setShowRemote]=useState(false)
   const keyTester=useRef<HTMLDivElement>(null)

@@ -33,7 +33,21 @@ export function createAudioMixer(ctx:AudioContext,options:AudioMixerOptions) {
   apply()
   return {
     get track(){return output.stream.getAudioTracks()[0]??null},
-    async resume(){if(closed)throw Error('Mixer encerrado.'); await ctx.resume();if(ctx.state!=='running')throw Error('O navegador não iniciou o mixer de áudio.')},
+    async resume() {
+      if (closed) throw Error('Mixer encerrado.')
+      let timeout: ReturnType<typeof setTimeout> | undefined
+      try {
+        await Promise.race([
+          ctx.resume(),
+          new Promise<never>((_, reject) => {
+            timeout = setTimeout(() => reject(Error('O áudio não iniciou. Verifique a saída de som e tente novamente.')), 8000)
+          }),
+        ])
+        if (ctx.state !== 'running') throw Error('O navegador não iniciou o mixer de áudio.')
+      } finally {
+        clearTimeout(timeout)
+      }
+    },
     attachVoice(stream:MediaStream|null){
       if(closed)throw Error('Mixer encerrado.')
       voice?.disconnect();voice=null

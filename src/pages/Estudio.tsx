@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import { canHandlePresenterKey, commandForKey, readPresenterMapping } from '@/lib/presentations/presenterControl'
+import { useCallback, useEffectEvent, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -817,6 +818,22 @@ const Estudio = () => {
     setSlideIndex(index)
     annotations.setActiveSlide(index)
   }
+
+  // Native frames already expand each reveal into one navigable step.
+  const handleRecordingKey = useEffectEvent((event: KeyboardEvent) => {
+    if (!nativeDeck || useScreen || exitDialogOpen || nativeLoading || event.defaultPrevented) return
+    if (!canHandlePresenterKey(event) || document.querySelector('[role="dialog"],[role="listbox"]')) return
+    const mapping = readPresenterMapping()
+    const command = commandForKey(event.key, mapping) ?? commandForKey(event.code, mapping)
+    if (command !== 'next' && command !== 'previous' && command !== 'reveal') return
+    event.preventDefault()
+    goToSlide(slideIndex + (command === 'previous' ? -1 : 1))
+  })
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => handleRecordingKey(event)
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const playDidactic=async(id:string)=>{
     const blob=nativeDeck?.audioClips.get(id)
