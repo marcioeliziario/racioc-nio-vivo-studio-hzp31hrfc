@@ -4,7 +4,7 @@ export interface RecordingFrame {
   sceneId: string
   title: string
   revealStep: number
-  objects: Pick<EducationalObject, 'id' | 'kind' | 'title' | 'content' | 'visual'>[]
+  objects: Pick<EducationalObject, 'id' | 'kind' | 'title' | 'content' | 'visual' | 'assetId' | 'assetCaption' | 'assetOpacity' | 'assetRotation' | 'assetScale' | 'assetLayer' | 'layout' | 'annotation' | 'motion'>[]
 }
 
 /** Public-only snapshot. Notes and references never enter the recording frame. */
@@ -21,6 +21,15 @@ export function buildRecordingFrames(doc: PresentationDocument): RecordingFrame[
         title: o.title,
         content: o.content,
         visual: o.visual ? structuredClone(o.visual) : undefined,
+        assetId: o.assetId,
+        assetCaption: o.assetCaption,
+        assetOpacity: o.assetOpacity,
+        assetRotation: o.assetRotation,
+        assetScale: o.assetScale,
+        assetLayer: o.assetLayer,
+        layout: o.layout ? structuredClone(o.layout) : undefined,
+        annotation: o.annotation ? structuredClone(o.annotation) : undefined,
+        motion: o.motion ? structuredClone(o.motion) : undefined,
       })),
     }))
   })

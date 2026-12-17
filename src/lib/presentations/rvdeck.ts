@@ -35,6 +35,8 @@ export interface RvDeckManifest {
   totalBytes: number
   assets: RvDeckAsset[]
   manifestSha256: string
+  /** Optional for older v2 packages; mandatory on new exports. */
+  documentSha256?: string
 }
 
 export interface ImportedRvDeckAsset {
@@ -100,7 +102,7 @@ const fromBase64 = (value: string, mimeType: string) => { const binary = atob(va
 export const exportRvDeck = async (document: PresentationDocument, assets: LibraryAsset[]): Promise<Blob> => {
   const references = validateDocument(document)
   const rawDocument = JSON.stringify(document)
-  if (rawDocument.length > RVDECK_LIMITS.maxDocumentBytes) throw new Error('Documento excede o limite RVDeck')
+  if (textBytes(rawDocument).byteLength > RVDECK_LIMITS.maxDocumentBytes) throw new Error('Documento excede o limite RVDeck')
   if (references.size > RVDECK_LIMITS.maxAssets) throw new Error('Quantidade de recursos excede o limite RVDeck')
   const byId = new Map(assets.map(asset => [asset.id, asset]))
   const missing = [...references].filter(assetId => !byId.has(assetId))
@@ -117,6 +119,8 @@ export const exportRvDeck = async (document: PresentationDocument, assets: Libra
     if (seenHashes.has(sha256)) throw new Error(`Recursos referenciados duplicados por hash: ${asset.id}`)
     if (asset.original.size > RVDECK_LIMITS.maxEntryBytes) throw new Error(`Recurso ${asset.id} excede o limite`)
     const path = assetPath(asset)
+    assertSafePath(path)
+    if (Object.hasOwn(files, path)) throw new Error('Caminhos de recursos RVDeck duplicados')
     const bytes = new Uint8Array(await asset.original.arrayBuffer())
     files[path] = bytes
     totalBytes += bytes.byteLength
@@ -127,14 +131,17 @@ export const exportRvDeck = async (document: PresentationDocument, assets: Libra
   }
   const unsignedManifest: Omit<RvDeckManifest, 'manifestSha256'> = {
     format: 'rvdeck', version: RVDECK_VERSION, exportedAt: new Date().toISOString(), documentId: document.id,
-    assetCount: manifestAssets.length, totalBytes, assets: manifestAssets,
+    assetCount: manifestAssets.length, totalBytes, assets: manifestAssets, documentSha256: await sha256Text(rawDocument),
   }
   const manifestSha256 = await sha256Text(canonicalJson(unsignedManifest))
   files['manifest.json'] = strToU8(JSON.stringify({ ...unsignedManifest, manifestSha256 }))
-  const zipped = zipSync(files, { level: 6 })
+  let zipped = zipSync(files, { level: 6 })
+  // Highly compressible legitimate data must still be importable under the ZIP limits.
+  if (Object.values(files).some(bytes => bytes.byteLength > zipped.byteLength * RVDECK_LIMITS.maxCompressionRatio)) {
+    zipped = zipSync(files, { level: 0 })
+  }
   if (zipped.byteLength > RVDECK_LIMITS.maxBytes) throw new Error('Pacote RVDeck compactado excede 50 MB')
-  const exactBytes = new Uint8Array(Array.from(zipped))
-  return blobFromBytes(exactBytes, 'application/vnd.raciocinio-vivo.rvdeck+zip')
+  return blobFromBytes(zipped, 'application/vnd.raciocinio-vivo.rvdeck+zip')
 }
 
 export const importRvDeck = async (input: Blob): Promise<ImportedRvDeck> => {
@@ -158,13 +165,30 @@ export const importRvDeck = async (input: Blob): Promise<ImportedRvDeck> => {
     return { document: parsed.document, assets }
   }
   if (raw[0] !== 0x50 || raw[1] !== 0x4b) throw new Error('Pacote RVDeck não é um ZIP válido')
-  const archive = unzipSync(raw)
-  const entries = Object.entries(archive).filter(([path]) => !path.endsWith('/'))
-  let extractedBytes = 0
-  for (const [path, bytes] of entries) {
+  // Preflight the entire central directory without inflating any entry.
+  const names = new Map<string, number>()
+  let declaredBytes = 0
+  unzipSync(raw, { filter: entry => {
+    const path = entry.name
     assertSafePath(path)
+    if (names.has(path) || names.size >= RVDECK_LIMITS.maxEntries) throw new Error('Entradas RVDeck duplicadas ou em excesso')
+    names.set(path, entry.originalSize)
+    const limit = path === 'document.json' ? RVDECK_LIMITS.maxDocumentBytes : RVDECK_LIMITS.maxEntryBytes
+    declaredBytes += entry.originalSize
+    if (!Number.isSafeInteger(entry.originalSize) || entry.originalSize < 0 ||
+        entry.originalSize > limit || declaredBytes > RVDECK_LIMITS.maxBytes ||
+        entry.originalSize > input.size * RVDECK_LIMITS.maxCompressionRatio ||
+        entry.size > input.size || (entry.compression === 0 && entry.size !== entry.originalSize)) {
+      throw new Error('Pacote RVDeck excede limites de descompactação')
+    }
+    return false
+  } })
+  const archive = unzipSync(raw)
+  let extractedBytes = 0
+  for (const [path, bytes] of Object.entries(archive)) {
     extractedBytes += bytes.byteLength
-    if (bytes.byteLength > RVDECK_LIMITS.maxEntryBytes || extractedBytes > RVDECK_LIMITS.maxBytes || bytes.byteLength / Math.max(1, input.size) > RVDECK_LIMITS.maxCompressionRatio) throw new Error('Pacote RVDeck excede limites de descompactação')
+    const limit = path === 'document.json' ? RVDECK_LIMITS.maxDocumentBytes : RVDECK_LIMITS.maxEntryBytes
+    if (bytes.byteLength !== names.get(path) || bytes.byteLength > limit || extractedBytes > RVDECK_LIMITS.maxBytes) throw new Error('Pacote RVDeck excede limites de descompactação')
   }
   const manifestBytes = archive['manifest.json']; const documentBytes = archive['document.json']
   if (!manifestBytes || !documentBytes) throw new Error('Pacote RVDeck não contém manifest.json e document.json')
@@ -172,20 +196,27 @@ export const importRvDeck = async (input: Blob): Promise<ImportedRvDeck> => {
   if (manifest.format !== 'rvdeck' || manifest.version !== RVDECK_VERSION || manifest.documentId !== document.id || !Array.isArray(manifest.assets)) throw new Error('Manifesto RVDeck incompatível')
   const { manifestSha256: supplied, ...unsigned } = manifest
   if (!supplied || supplied !== await sha256Text(canonicalJson(unsigned))) throw new Error('Hash do manifesto RVDeck inválido')
+  if (manifest.documentSha256 !== undefined && manifest.documentSha256 !== await hashAsset(blobFromBytes(documentBytes, 'application/json'))) throw new Error('Hash do documento RVDeck inválido')
+  if (manifest.assetCount !== manifest.assets.length) throw new Error('Contagem de recursos RVDeck inválida')
   const references = validateDocument(document)
   if (manifest.assets.length > RVDECK_LIMITS.maxAssets || manifest.assets.length !== references.size) throw new Error('Metadados RVDeck incompletos')
-  const assets: ImportedRvDeckAsset[] = []; const ids = new Set<string>(); const hashes = new Set<string>()
+  const assets: ImportedRvDeckAsset[] = []; const ids = new Set<string>(); const hashes = new Set<string>(); const paths = new Set<string>()
+  let totalBytes = documentBytes.byteLength
   for (const asset of manifest.assets) {
     if (!asset.id || ids.has(asset.id) || hashes.has(asset.sha256) || !references.has(asset.id) || !/^[a-f0-9]{64}$/.test(asset.sha256) || !asset.path) throw new Error('Metadados RVDeck inválidos')
     assertSafePath(asset.path)
+    if ((asset.kind !== 'image' && asset.kind !== 'audio') || !asset.path.startsWith(asset.kind === 'image' ? 'assets/images/' : 'assets/audio/') || paths.has(asset.path)) throw new Error('Caminho ou tipo de recurso RVDeck inválido')
+    paths.add(asset.path)
     const bytes = archive[asset.path]
     if (!bytes || bytes.byteLength !== asset.sizeBytes) throw new Error(`Recurso ausente ou tamanho inválido: ${asset.id}`)
+    totalBytes += bytes.byteLength
     const original = blobFromBytes(bytes, asset.mimeType); const sha256 = await hashAsset(original)
     if (sha256 !== asset.sha256) throw new Error(`Falha de integridade no recurso ${asset.id}`)
     ids.add(asset.id); hashes.add(asset.sha256); assets.push({ id: asset.id, kind: asset.kind, mimeType: asset.mimeType, original, sha256, title: asset.filename, metadata: asset.metadata })
   }
   const missing = [...references].filter(assetId => !ids.has(assetId))
   if (missing.length) throw new Error(`Recursos referenciados ausentes: ${missing.join(', ')}`)
+  if (manifest.totalBytes !== totalBytes || names.size !== paths.size + 2) throw new Error('Tamanho ou entradas inesperadas no RVDeck')
   return { document, assets }
 }
 
