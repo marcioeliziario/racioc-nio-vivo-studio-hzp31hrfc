@@ -46,7 +46,7 @@ describe('native presentation source',()=>{
     await expect(prepareNativeRecording(doc,get)).rejects.toThrow('Recurso ausente')
     expect(get).toHaveBeenCalledOnce()
   })
-  it('rejects embedded audio before attempting image decoding',async()=>{
+  it('rejects empty embedded audio before attempting image decoding',async()=>{
     const doc=simple();doc.scenes[0].objects[0].assetId='audio'
     await expect(prepareNativeRecording(doc,async()=>({kind:'audio'} as never))).rejects.toThrow('Áudio incorporado')
   })
@@ -115,6 +115,19 @@ describe('native render lifecycle (simulated browser)',()=>{
     native.playback.select(idx,100)
     expect(native.playback.controls()[0].title).toBe('Palpação do edema')
     native.dispose()
+  })
+
+  it('retains authored audio locally and exposes it only after its reveal',async()=>{
+    const {create}=setup();let n=0;create.mockReset().mockImplementation(()=>`blob:audio-${++n}`)
+    const doc=simple()
+    doc.scenes[0].objects[1].assetId='ausculta'
+    doc.scenes[0].objects[1].assetCaption='Som didático'
+    const blob=new Blob(['audio'],{type:'audio/wav'})
+    const native=await prepareNativeRecording(doc,async()=>({kind:'audio',original:blob} as never))
+    expect(native.visibleAudio(0)).toEqual([])
+    expect(native.visibleAudio(1)).toEqual([{id:'ausculta',title:'Som didático'}])
+    expect(native.audioClips.get('ausculta')).toBe(blob)
+    native.dispose();expect(native.audioClips.size).toBe(0)
   })
 
 })
