@@ -56,3 +56,19 @@ describe('studio audio mixer',()=>{
     await mixer.close()
   })
 })
+
+it('libera o preparo quando o navegador não responde ao pedido de áudio', async () => {
+  vi.useFakeTimers()
+  try {
+    const {ctx} = setup()
+    ctx.resume.mockImplementation(() => new Promise(() => {}))
+    const mixer = createAudioMixer(ctx as unknown as AudioContext, {levels:{voice:1,clip:1},hasClips:true})
+    const pending = expect(mixer.resume()).rejects.toThrow('saída de som')
+    await vi.advanceTimersByTimeAsync(8000)
+    await pending
+    await mixer.close()
+    expect(ctx.close).toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
+})

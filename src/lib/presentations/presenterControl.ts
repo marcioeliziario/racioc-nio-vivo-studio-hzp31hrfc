@@ -51,3 +51,11 @@ export const reducePresenter = (state: PresenterState, command: PresenterCommand
   }
 }
 
+
+export function readPresenterMapping(): PresenterMapping {
+  try {
+    return normalizePresenterMapping(JSON.parse(localStorage.getItem('rv-presenter-keymap-v1') ?? 'null'))
+  } catch {
+    return structuredClone(defaultPresenterMapping)
+  }
+}
