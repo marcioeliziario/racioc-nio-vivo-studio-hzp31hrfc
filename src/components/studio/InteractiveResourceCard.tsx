@@ -27,10 +27,8 @@ const normalizeCardioState = (value: unknown): CardioParameters => {
 export function EcgResourceCard({ resource, onSave }: { resource: InteractiveResourceReference; onSave?: (state: unknown) => void }) {
   const [parameters, setParameters] = useState(() => normalizeEcgState(resource.state))
   const audioOwner = useRef(`${resource.resourceId}:${Math.random().toString(36).slice(2)}`)
-  const [audioActive, setAudioActive] = useState(false)
-  useEffect(() => () => { sharedAudio.release(audioOwner.current) }, [])
-  const generated = useMemo(() => generateEcg(parameters, 6), [parameters])
   const update = (next: EcgParameters) => { const normalized=normalizeEcgParameters(next); setParameters(normalized); onSave?.(normalized) }
+  const generated = useMemo(() => generateEcg(parameters, 6), [parameters])
   const signal = generated.signals.II
   const points = signal.filter((_, index) => index % 3 === 0).map((value, index) => `${index / Math.max(1, Math.ceil(signal.length / 3) - 1) * 900},${100 - value * 55}`).join(' ')
   return <section className="rounded border border-[#c4cfc7] bg-[#F4EFE5] p-3 text-[#344E43]" aria-label={resource.title}>
@@ -48,6 +46,7 @@ export function CardioResourceCard({ resource, onSave }: { resource: Interactive
   const audioOwner = useRef(`${resource.resourceId}:${Math.random().toString(36).slice(2)}`)
   const [playing, setPlaying] = useState(false)
   const [elapsed, setElapsed] = useState(0)
+  const [soundPlaying, setSoundPlaying] = useState(false)
   useEffect(() => () => { sharedAudio.release(audioOwner.current) }, [])
   const updateCardio = (next: CardioParameters) => { const normalized=normalizeCardioParameters(next); setParameters(normalized); onSave?.(normalized) }
   useEffect(() => {
@@ -62,7 +61,7 @@ export function CardioResourceCard({ resource, onSave }: { resource: Interactive
     <div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{resource.title}</h3><span className="rounded bg-white px-2 py-1 text-[10px] font-semibold">AUSCULTA SINTÉTICA</span></div>
     <svg viewBox="0 0 900 180" role="img" aria-label={`Fonocardiograma sintético ${sound.label}`} className="mt-2 w-full rounded bg-white"><path d="M0 90H900" stroke="#eadbd1"/><polyline points={points} fill="none" stroke="#344E43" strokeWidth="2"/></svg>
     <label className="mt-2 block text-xs">Som<select className="ml-2 rounded border bg-white px-2 py-1" value={parameters.sound} onChange={event => updateCardio({ ...parameters, sound: event.target.value as CardioSound })}>{CARDIO_SOUNDS.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-    <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => { if (playing) { sharedAudio.release(audioOwner.current); setPlaying(false) } else if (sharedAudio.acquire(audioOwner.current)) setPlaying(true) }}>{playing ? 'Pausar áudio' : 'Ativar áudio'}</Button><Button size="sm" variant="outline" onClick={() => setElapsed(value => value + 0.5)}>Avançar ciclo</Button><Button size="sm" variant="outline" onClick={() => updateCardio({ ...parameters, intensity: parameters.intensity > 0 ? 0 : 0.7 })}>Alternar volume</Button><span className="self-center text-xs">{parameters.heartRate} bpm · {Math.round(parameters.intensity * 100)}%</span></div>
+    <div className="mt-2 flex gap-2"><Button size="sm" variant="outline" onClick={() => { if (soundPlaying) { sharedAudio.release(audioOwner.current); setSoundPlaying(false) } else if (sharedAudio.acquire(audioOwner.current)) setSoundPlaying(true) }}>{soundPlaying ? 'Pausar áudio' : 'Ativar áudio'}</Button><Button size="sm" variant="outline" onClick={() => setElapsed(value => value + 0.5)}>Avançar ciclo</Button><Button size="sm" variant="outline" onClick={() => updateCardio({ ...parameters, intensity: parameters.intensity > 0 ? 0 : 0.7 })}>Alternar volume</Button><span className="self-center text-xs">{parameters.heartRate} bpm · {Math.round(parameters.intensity * 100)}%</span></div>
     <p className="mt-2 text-[10px]">{resource.staticFallback.label} · modelo sintético; não representa gravação clínica.</p>
   </section>
 }
