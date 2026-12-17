@@ -8,6 +8,7 @@ import type { AspectKey, FrameConfig, SceneLayerName, StudioSlide } from '@/type
 import { BRAND, frameSize } from '@/lib/studio/presets'
 import { drawPreview, type SceneSources } from '@/lib/studio/scene'
 import { drawStrokes } from '@/lib/studio/annotations'
+import { clampRect } from '@/lib/studio/sceneEditor'
 import type { Stroke } from '@/types/studio'
 
 interface StageFrameProps {
@@ -32,6 +33,7 @@ interface StageFrameProps {
   showWatermark: boolean
   brandName: string
   dragEnabled: boolean
+  editingLocked?: boolean
   canvasRef: (node: HTMLCanvasElement | null) => void
   onAnnotateStart: (p: { x: number; y: number; pressure: number }) => void
   onAnnotateMove: (p: { x: number; y: number; pressure: number }) => void
@@ -64,7 +66,12 @@ const elementRect = (frame: FrameConfig, layer: SceneLayerName): ElementRect | n
     const ratio = 0.35 // proporção aproximada da marca textual
     return logo.visible ? { x: logo.x, y: logo.y, w: logo.w, h: logo.w * ratio } : null
   }
-  return null // slide ocupa o fundo inteiro: sem alça própria
+  if (layer === 'slide') {
+    return frame.slide.visible && frame.mode !== 'camada_cheia'
+      ? { x: 0, y: 0, w: 1, h: 1 }
+      : null
+  }
+  return null
 }
 
 type DragMode =
@@ -94,6 +101,7 @@ export const StageFrame = ({
   showWatermark,
   brandName,
   dragEnabled,
+  editingLocked = false,
   canvasRef,
   onAnnotateStart,
   onAnnotateMove,
@@ -211,18 +219,21 @@ export const StageFrame = ({
       onFrameChange({ title: { ...frame.title, x: rect.x, y: rect.y, w: rect.w, h: rect.h } })
     } else if (layer === 'logo') {
       onFrameChange({ logo: { ...frame.logo, x: rect.x, y: rect.y, w: rect.w } })
+    } else if (layer === 'slide') {
+      onFrameChange({ slide: { ...frame.slide, zoom: Math.max(0.5, Math.min(3, frame.slide.zoom + rect.w - 1)) } })
     }
   }
 
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
-    onActivate()
-    const point = toNormalized(event)
     if (annotationTool) {
       event.currentTarget.setPointerCapture(event.pointerId)
       setAnnotating(true)
-      onAnnotateStart(point)
+      onAnnotateStart(toNormalized(event))
       return
     }
+    if (editingLocked) return
+    onActivate()
+    const point = toNormalized(event)
     if (!dragEnabled) return
     const layer = hitLayer(point)
     if (!layer) {
@@ -231,10 +242,15 @@ export const StageFrame = ({
     }
     onSelectLayer(layer)
     const rect = elementRect(frame, layer)
-    if (!rect) return
+    if (!rect) {
+      onSelectLayer(null)
+      return
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
     const nearCorner =
-      Math.abs(point.x - (rect.x + rect.w)) < 0.05 && Math.abs(point.y - (rect.y + rect.h)) < 0.07
+      layer !== 'slide' &&
+      Math.abs(point.x - (rect.x + rect.w)) < 0.05 &&
+      Math.abs(point.y - (rect.y + rect.h)) < 0.07
     setDragging(layer)
     dragRef.current = nearCorner
       ? { layer, kind: 'resize', startX: point.x, startY: point.y, origin: rect }
@@ -242,6 +258,7 @@ export const StageFrame = ({
   }
 
   const onPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (editingLocked) return
     const point = toNormalized(event)
     if (annotating) {
       onAnnotateMove(point)
@@ -251,15 +268,23 @@ export const StageFrame = ({
     if (!drag) return
     const origin = drag.origin
     if (drag.kind === 'move') {
-      const dx = point.x - drag.startX
-      const dy = point.y - drag.startY
-      const x = Math.min(1 - origin.w, Math.max(0, origin.x + dx))
-      const y = Math.min(1 - origin.h, Math.max(0, origin.y + dy))
-      patchElement(drag.layer, { ...origin, x, y })
+      const next = clampRect(origin, {
+        x: origin.x + point.x - drag.startX,
+        y: origin.y + point.y - drag.startY,
+      })
+      if (drag.layer === 'slide') {
+        const offsetX = frame.slide.offsetX + point.x - drag.startX
+        const offsetY = frame.slide.offsetY + point.y - drag.startY
+        onFrameChange({ slide: { ...frame.slide, offsetX: Math.max(-1, Math.min(1, offsetX)), offsetY: Math.max(-1, Math.min(1, offsetY)) } })
+      } else {
+        patchElement(drag.layer, next)
+      }
     } else {
-      const w = Math.min(1 - origin.x, Math.max(0.06, origin.w + (point.x - drag.startX)))
-      const h = Math.min(1 - origin.y, Math.max(0.04, origin.h + (point.y - drag.startY)))
-      patchElement(drag.layer, { ...origin, w, h })
+      const next = clampRect(origin, {
+        w: origin.w + point.x - drag.startX,
+        h: origin.h + point.y - drag.startY,
+      })
+      patchElement(drag.layer, next)
     }
   }
 
@@ -325,6 +350,11 @@ export const StageFrame = ({
           {active ? 'Em edição' : 'Clique para editar'}
         </span>
       </div>
+      {editingLocked ? (
+        <div className="absolute left-2 top-2 rounded-md border border-white/20 bg-black/65 px-2 py-1 text-[10px] font-medium text-white">
+          Edição estrutural bloqueada durante a gravação
+        </div>
+      ) : null}
       <div
         className="relative w-full cursor-default select-none overflow-hidden rounded-lg bg-brand-stage ring-1 ring-black/10"
         style={{ aspectRatio: `${ratio}`, touchAction: 'none' }}

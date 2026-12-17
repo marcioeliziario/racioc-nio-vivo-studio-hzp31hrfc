@@ -66,6 +66,7 @@ import type {
   SceneLayerName,
   StudioProject,
   StudioSettings,
+  StudioConfig,
   StudioSlide,
 } from '@/types/studio'
 import { describeAuthError } from '@/lib/studio/authErrors'
@@ -83,6 +84,7 @@ import {
   shouldBlockNavigation,
 } from '@/lib/studio/recordingFlow'
 import { shouldFailPersist } from '@/lib/studio/devFaults'
+import { readLocalProjectConfig, writeLocalProjectConfig } from '@/lib/studio/sceneEditor'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
@@ -208,7 +210,15 @@ const Estudio = () => {
       setProject(proj)
       setSlides(list)
       setSettings(cfg)
-      setConfig(mergeConfig(proj.config))
+      const persistedConfig = mergeConfig(proj.config)
+      const localConfig = readLocalProjectConfig<StudioConfig>(proj.owner, projectId)
+      setConfig(
+        mergeConfig({
+          ...persistedConfig,
+          ...(localConfig ?? {}),
+          frames: { ...persistedConfig.frames, ...(localConfig?.frames ?? {}) },
+        }),
+      )
       setPromptText(proj.prompt_text || '')
       const prefs = (
         proj.config as { prompt?: { fontSize?: number; speed?: number; mirrored?: boolean } }
@@ -274,6 +284,7 @@ const Estudio = () => {
 
   const updateConfig = (next: typeof config) => {
     setConfig(next)
+    if (project) writeLocalProjectConfig(project.owner, project.id, next)
     persist({ config: next })
   }
 
@@ -734,7 +745,7 @@ const Estudio = () => {
           </span>
           <Select
             value={activeAspect}
-            onValueChange={(value) => updateConfig({ ...config, activeAspect: value as AspectKey })}
+            onValueChange={(value) => { if (!recording) updateConfig({ ...config, activeAspect: value as AspectKey }) }}
           >
             <SelectTrigger className="h-8 w-[132px] text-xs">
               <SelectValue />
@@ -926,13 +937,14 @@ const Estudio = () => {
               quality={config.quality}
               sources={sources}
               active={activeAspect === '16:9'}
-              onActivate={() => updateConfig({ ...config, activeAspect: '16:9' })}
-              onFrameChange={(patch) =>
+              onActivate={() => { if (!recording) updateConfig({ ...config, activeAspect: '16:9' }) }}
+              onFrameChange={(patch) => {
+                if (recording) return
                 updateConfig({
                   ...config,
                   frames: { ...config.frames, '16:9': { ...config.frames['16:9'], ...patch } },
                 })
-              }
+              }}
               strokes={annotations.strokes}
               slideIndex={slideIndex}
               annotationTool={annotations.tool}
@@ -947,6 +959,7 @@ const Estudio = () => {
               dragEnabled={!annotations.tool}
               selectedLayer={activeAspect === '16:9' ? selectedLayer : null}
               onSelectLayer={setSelectedLayer}
+              editingLocked={recording}
               canvasRef={(node) => {
                 canvasRefs.current['16:9'] = node
               }}
@@ -960,13 +973,14 @@ const Estudio = () => {
               quality={config.quality}
               sources={sources}
               active={activeAspect === '9:16'}
-              onActivate={() => updateConfig({ ...config, activeAspect: '9:16' })}
-              onFrameChange={(patch) =>
+              onActivate={() => { if (!recording) updateConfig({ ...config, activeAspect: '9:16' }) }}
+              onFrameChange={(patch) => {
+                if (recording) return
                 updateConfig({
                   ...config,
                   frames: { ...config.frames, '9:16': { ...config.frames['9:16'], ...patch } },
                 })
-              }
+              }}
               strokes={annotations.strokes}
               slideIndex={slideIndex}
               annotationTool={annotations.tool}
@@ -981,6 +995,7 @@ const Estudio = () => {
               dragEnabled={!annotations.tool}
               selectedLayer={activeAspect === '9:16' ? selectedLayer : null}
               onSelectLayer={setSelectedLayer}
+              editingLocked={recording}
               canvasRef={(node) => {
                 canvasRefs.current['9:16'] = node
               }}
@@ -1339,6 +1354,7 @@ const Estudio = () => {
                   onFrameChange={patchFrame}
                   onApplyFrames={applyFrames}
                   logoAvailable={Boolean(logoImg)}
+                  isRecording={recording}
                 />
               </TabsContent>
 

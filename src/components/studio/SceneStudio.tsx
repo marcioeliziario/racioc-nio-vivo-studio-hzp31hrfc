@@ -27,6 +27,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import type { AspectKey, FrameConfig, SceneLayerName } from '@/types/studio'
 import { sceneService, validateSceneImport, type SceneTemplate } from '@/services/studio'
 import type { StudioProject } from '@/types/studio'
+import { cloneFrames } from '@/lib/studio/sceneEditor'
+import { localSceneStore, type LocalSceneTemplate } from '@/lib/studio/localSceneStore'
 
 const LAYER_LABELS: Record<SceneLayerName, string> = {
   camera: 'Câmera',
@@ -264,6 +266,19 @@ interface SceneStudioProps {
   onFrameChange: (patch: Partial<FrameConfig>) => void
   onApplyFrames: (frames: Record<AspectKey, FrameConfig>) => void
   logoAvailable: boolean
+  isRecording: boolean
+}
+
+const makeLocalTemplate = (name: string, frames: Record<AspectKey, FrameConfig>): LocalSceneTemplate => {
+  const now = new Date().toISOString()
+  return {
+    id: `local-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    name,
+    builtIn: false,
+    frames: cloneFrames(frames),
+    createdAt: now,
+    updatedAt: now,
+  }
 }
 
 const SceneStudio = ({
@@ -276,13 +291,19 @@ const SceneStudio = ({
   onFrameChange,
   onApplyFrames,
   logoAvailable,
+  isRecording,
 }: SceneStudioProps) => {
   const [templates, setTemplates] = useState<SceneTemplate[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [newName, setNewName] = useState('')
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingName, setEditingName] = useState('')
+  const [localOnly, setLocalOnly] = useState(false)
   const importRef = useRef<HTMLInputElement | null>(null)
   const seededRef = useRef(false)
+  const localOwner = project?.owner || 'anonymous'
+  const localProject = project?.id || 'studio'
 
   useEffect(() => {
     if (seededRef.current) return
@@ -292,8 +313,6 @@ const SceneStudio = ({
         const existing = await sceneService.list()
         const hasBuiltin = existing.some((t) => t.builtIn)
         if (!hasBuiltin) {
-          // primeira vez deste usuário: semeia os 4 modelos oficiais (idempotente:
-          // evita duplicar quando existem criados pelo próprio usuário, mas nada built-in)
           const { BUILT_IN_SCENES } = await import('@/lib/studio/builtinScenes')
           for (const scene of BUILT_IN_SCENES) {
             if (!existing.some((t) => t.name === scene.name)) {
@@ -304,30 +323,66 @@ const SceneStudio = ({
         } else {
           setTemplates(existing)
         }
+        setLocalOnly(false)
       } catch (error) {
-        toast.error((error as Error)?.message || 'Não foi possível carregar os modelos de cena.')
-        setTemplates([])
+        const local = localSceneStore.list(localOwner, localProject)
+        setTemplates(local.map((template) => ({ id: template.id, name: template.name, builtIn: false, frames: cloneFrames(template.frames) })))
+        setLocalOnly(true)
+        if (!local.length) toast.error((error as Error)?.message || 'Não foi possível carregar os modelos de cena.')
       } finally {
         setLoading(false)
       }
     }
     load()
-  }, [])
+  }, [localProject])
 
   const refresh = async () => {
+    if (localOnly) {
+      setTemplates(localSceneStore.list(localOwner, localProject).map((template) => ({
+        id: template.id,
+        name: template.name,
+        builtIn: false,
+        frames: cloneFrames(template.frames),
+      })))
+      return
+    }
     try {
       setTemplates(await sceneService.list())
     } catch {
-      /* silencioso: a lista atual permanece */
+      setLocalOnly(true)
+      setTemplates(localSceneStore.list(localOwner, localProject).map((template) => ({
+        id: template.id,
+        name: template.name,
+        builtIn: false,
+        frames: cloneFrames(template.frames),
+      })))
+    }
+  }
+
+  const saveTemplate = async (name: string, frames: Record<AspectKey, FrameConfig>) => {
+    if (localOnly) {
+      const ok = localSceneStore.save(localOwner, localProject, makeLocalTemplate(name, frames))
+      if (!ok) throw new Error('Armazenamento local indisponível; alterações não foram salvas.')
+      return
+    }
+    try {
+      await sceneService.create(name, cloneFrames(frames))
+    } catch {
+      setLocalOnly(true)
+      const ok = localSceneStore.save(localOwner, localProject, makeLocalTemplate(name, frames))
+      if (!ok) throw new Error('Não foi possível salvar na conta nem no armazenamento local.')
     }
   }
 
   const applyTemplate = (template: SceneTemplate, both: boolean) => {
-    onApplyFrames(
-      both
-        ? template.frames
-        : ({ [aspect]: template.frames[aspect] } as Record<AspectKey, FrameConfig>),
-    )
+    if (isRecording) return
+    const frames = cloneFrames(config.frames)
+    if (both) {
+      onApplyFrames(cloneFrames(template.frames))
+    } else {
+      frames[aspect] = cloneFrames(template.frames)[aspect]
+      onApplyFrames(frames)
+    }
     toast.success(`Modelo "${template.name}" aplicado ao formato ${both ? '16:9 e 9:16' : aspect}.`)
   }
 
@@ -336,10 +391,10 @@ const SceneStudio = ({
     if (!project) return
     setSaving(true)
     try {
-      await sceneService.create(name, config.frames)
+      await saveTemplate(name, config.frames)
       setNewName('')
       await refresh()
-      toast.success(`Modelo "${name}" salvo na sua conta.`)
+      toast.success(`Modelo "${name}" salvo ${localOnly ? 'neste dispositivo' : 'na sua conta'}.`)
     } catch (error) {
       toast.error((error as Error)?.message || 'Falha ao salvar o modelo.')
     } finally {
@@ -347,10 +402,47 @@ const SceneStudio = ({
     }
   }
 
-  const removeTemplate = async (template: SceneTemplate) => {
-    if (template.builtIn) return
+  const renameTemplate = async (template: SceneTemplate) => {
+    const name = editingName.trim()
+    if (!name || name === template.name) {
+      setEditingId(null)
+      return
+    }
     try {
-      await sceneService.remove(template.id)
+      if (localOnly) {
+        const stored = localSceneStore.list(localOwner, localProject).find((item) => item.id === template.id)
+        if (!stored || !localSceneStore.save(localOwner, localProject, { ...stored, name, updatedAt: new Date().toISOString() })) throw new Error('Falha ao renomear no dispositivo.')
+      } else {
+        await sceneService.update(template.id, { name })
+      }
+      setEditingId(null)
+      await refresh()
+      toast.success('Modelo renomeado.')
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Falha ao renomear o modelo.')
+    }
+  }
+
+  const duplicateTemplate = async (template: SceneTemplate) => {
+    try {
+      const name = `${template.name} (cópia)`
+      await saveTemplate(name, template.frames)
+      await refresh()
+      toast.success(`Modelo "${name}" duplicado.`)
+    } catch (error) {
+      toast.error((error as Error)?.message || 'Falha ao duplicar o modelo.')
+    }
+  }
+
+  const removeTemplate = async (template: SceneTemplate) => {
+    if (template.builtIn || isRecording) return
+    if (!window.confirm(`Excluir o modelo "${template.name}"? Essa ação não pode ser desfeita.`)) return
+    try {
+      if (localOnly) {
+        if (!localSceneStore.remove(localOwner, localProject, template.id)) throw new Error('Falha ao excluir no dispositivo.')
+      } else {
+        await sceneService.remove(template.id)
+      }
       await refresh()
       toast.success('Modelo excluído.')
     } catch (error) {
@@ -388,6 +480,10 @@ const SceneStudio = ({
 
   const importTemplate = async (file: File | null) => {
     if (!file) return
+    if (isRecording) {
+      toast.error('Importação de modelos indisponível durante a gravação.')
+      return
+    }
     try {
       const text = await file.text()
       const parsed: unknown = JSON.parse(text)
@@ -396,7 +492,7 @@ const SceneStudio = ({
         (parsed as { name?: string })?.name?.trim() ||
         `Importado ${new Date().toLocaleDateString('pt-BR')}`
       onApplyFrames(frames)
-      await sceneService.create(name, frames)
+      await saveTemplate(name, frames)
       await refresh()
       toast.success(`Modelo "${name}" importado e aplicado.`)
     } catch (error) {
@@ -407,6 +503,7 @@ const SceneStudio = ({
   }
 
   const moveLayer = (layer: SceneLayerName, dir: -1 | 1) => {
+    if (isRecording) return
     const order = [...frame.layers]
     const i = order.indexOf(layer)
     const j = i + dir
@@ -416,6 +513,7 @@ const SceneStudio = ({
   }
 
   const setLayerVisible = (layer: SceneLayerName, visible: boolean) => {
+    if (isRecording) return
     if (layer === 'camera') onFrameChange({ camera: { ...frame.camera, visible } })
     else if (layer === 'slide') onFrameChange({ slide: { ...frame.slide, visible } })
     else if (layer === 'title') onFrameChange({ title: { ...frame.title, visible } })
@@ -502,7 +600,7 @@ const SceneStudio = ({
                     layer={layer}
                     frame={frame}
                     logoAvailable={logoAvailable}
-                    onFrameChange={onFrameChange}
+                    onFrameChange={isRecording ? () => undefined : onFrameChange}
                   />
                 </div>
               ) : null}
@@ -525,10 +623,17 @@ const SceneStudio = ({
           <div className="grid max-h-72 grid-cols-2 gap-2 overflow-y-auto rv-scroll-thin">
             {templates.map((template) => (
               <div key={template.id} className="rounded-md border p-1.5">
+              {editingId === template.id ? (
+                <div className="mb-1 flex gap-1">
+                    <Input value={editingName} onChange={(e) => setEditingName(e.target.value)} className="h-6 text-[10px]" autoFocus />
+                    <Button size="sm" className="h-6 px-2 text-[10px]" onClick={() => renameTemplate(template)}>OK</Button>
+                  </div>
+                ) : (
+                  <button type="button" className="mt-1 block w-full truncate text-left text-[10px] font-medium" title="Renomear modelo" onClick={() => { setEditingId(template.id); setEditingName(template.name) }}>
+                    {template.name}
+                  </button>
+                )}
                 <TemplateThumb frame={template.frames[aspect]} aspect={aspect} />
-                <p className="mt-1 truncate text-[10px] font-medium" title={template.name}>
-                  {template.name}
-                </p>
                 <div className="mt-1 flex flex-wrap gap-1">
                   <Button
                     size="sm"
@@ -543,9 +648,20 @@ const SceneStudio = ({
                     variant="ghost"
                     className="h-6 px-1 text-[10px]"
                     onClick={() => applyTemplate(template, true)}
+                    disabled={isRecording}
                     title="Aplicar aos dois formatos"
                   >
                     16:9+9:16
+                  </Button>
+                  <Button
+                    size="icon"
+                    variant="ghost"
+                    className="h-6 w-6"
+                    onClick={() => duplicateTemplate(template)}
+                    disabled={isRecording}
+                    aria-label="Duplicar modelo"
+                  >
+                    <Plus className="h-3 w-3" />
                   </Button>
                   <Button
                     size="icon"
@@ -562,6 +678,7 @@ const SceneStudio = ({
                       variant="ghost"
                       className="h-6 w-6 text-muted-foreground hover:text-destructive"
                       onClick={() => removeTemplate(template)}
+                      disabled={isRecording}
                       aria-label="Excluir modelo"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -591,7 +708,7 @@ const SceneStudio = ({
               size="sm"
               className="flex-1 gap-1.5"
               onClick={saveCurrent}
-              disabled={saving || !project}
+              disabled={saving || !project || isRecording}
             >
               {saving ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
