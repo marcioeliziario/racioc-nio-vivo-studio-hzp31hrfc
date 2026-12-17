@@ -87,6 +87,7 @@ import { useStudioAuth } from '@/context/StudioAuth'
 import { loadDocuments, presentationsKey } from '@/lib/presentations/storage'
 import { createLibrary } from '@/lib/presentations/library'
 import { prepareNativeRecording, type NativeRecordingDeck } from '@/lib/presentations/nativeRecording'
+import type { EdemaAction } from '@/lib/presentations/nativePlayback'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
@@ -98,13 +99,16 @@ const Estudio = () => {
   const [nativeProgress, setNativeProgress] = useState('')
   const [nativeId, setNativeId] = useState('')
   const [nativeError, setNativeError] = useState('')
+  const [,refreshNativeControls] = useState(0)
   const nativeGeneration = useRef(0)
   const nativeBusy = useRef(false)
+  const nativeFailed = useRef(false)
   const nativeCurrent = useRef<NativeRecordingDeck | null>(null)
   const authoring = useMemo(() => loadDocuments(presentationsKey(user?.id)), [user?.id])
   useEffect(() => {
     ++nativeGeneration.current
     nativeBusy.current = false
+    nativeFailed.current = false
     setNativeSource(null); setNativeLoading(false); setNativeId(''); setNativeError('')
     return () => {
       ++nativeGeneration.current
@@ -112,6 +116,26 @@ const Estudio = () => {
       nativeCurrent.current = null
     }
   }, [user?.id, projectId])
+
+  const reportNativeFailure = (error:unknown) => {
+    if(nativeFailed.current)return
+    nativeFailed.current=true
+    const message = 'Fonte dinâmica interrompida. Se estiver gravando, finalize a tomada e recarregue a apresentação. ' + (error instanceof Error ? error.message : '')
+    setNativeError(message)
+    toast.error(message)
+  }
+  useEffect(() => {
+    if (!nativeDeck) return
+    let raf = 0
+    const animate = (now:number) => {
+      if(nativeFailed.current)return
+      try {nativeDeck.playback.render(now)}
+      catch(error){reportNativeFailure(error);return}
+      raf = requestAnimationFrame(animate)
+    }
+    raf = requestAnimationFrame(animate)
+    return () => cancelAnimationFrame(raf)
+  }, [nativeDeck])
 
   const [project, setProject] = useState<StudioProject | null>(null)
   const [storedSlides, setSlides] = useState<StudioSlide[]>([])
@@ -325,6 +349,7 @@ const Estudio = () => {
     () => ({
       camera: media.cameraVideoRef.current,
       screen: media.screenVideoRef.current,
+      slideCanvas: nativeDeck?.liveCanvas ?? null,
       slideImage: nativeDeck ? (nativeDeck.frames[slideIndex]?.image ?? null) : activeSlide ? (images[activeSlide.id] ?? null) : null,
       slide:
         useScreen && media.status.screen === 'granted'
@@ -396,6 +421,7 @@ const Estudio = () => {
   }
 
   const startRecording = async () => {
+    if(nativeDeck && nativeFailed.current){toast.error('Recarregue a apresentação antes de gravar.');return}
     if (nativeBusy.current || importing || startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
     startLockRef.current = true
     setStarting(true)
@@ -699,6 +725,7 @@ const Estudio = () => {
       if (generation !== nativeGeneration.current) {candidate.dispose(); return}
       nativeCurrent.current?.dispose()
       nativeCurrent.current = candidate
+      nativeFailed.current = false
       setNativeSource({deck:candidate,owner:user.id,project:projectId}); setUseScreen(false); setSlideIndex(0); annotations.setActiveSlide(0)
     } catch(error) {
       if(generation === nativeGeneration.current) setNativeError((error as Error).message || 'Não foi possível preparar a apresentação.')
@@ -710,12 +737,22 @@ const Estudio = () => {
     if (nativeBusy.current || starting || countdown !== null || blockActive || busy || recorder.status !== 'idle') return
     if (annotations.strokes.length) {setNativeError('Limpe as anotações atuais antes de trocar a fonte de slides.');return}
     nativeCurrent.current?.dispose(); nativeCurrent.current = null
+    nativeFailed.current = false
     setNativeSource(null); setNativeError(''); setSlideIndex(0); annotations.setActiveSlide(0)
   }
   const goToSlide = (index: number) => {
     if (index < 0 || index >= slides.length) return
+    if(nativeDeck && nativeFailed.current)return
+    try {nativeDeck?.playback.select(index,performance.now())}
+    catch(error){reportNativeFailure(error);return}
     setSlideIndex(index)
     annotations.setActiveSlide(index)
+  }
+
+  const controlNativeTissue = (id:string,action:EdemaAction) => {
+    if(nativeFailed.current)return
+    try {if(nativeDeck?.playback.controlTissue(id,action,performance.now()))refreshNativeControls(v=>v+1)}
+    catch(error){reportNativeFailure(error)}
   }
 
   if (loading) {
@@ -1062,6 +1099,22 @@ const Estudio = () => {
               </div>
               <span className="text-xs text-muted-foreground">Aplicar composição nos dois quadros</span>
             </div>
+            {nativeDeck && !(useScreen && media.status.screen === 'granted') && (
+              <div className="space-y-2" aria-label="Controles de apresentação dinâmica">
+                {nativeDeck.playback.hasMotion() && <Button size="sm" variant="outline" onClick={()=>{if(nativeFailed.current)return;try{nativeDeck.playback.replay(performance.now())}catch(error){reportNativeFailure(error)}}}>Reproduzir entradas do quadro</Button>}
+                {nativeDeck.playback.controls().map(control=>(
+                  <div key={control.id} className="rounded border p-2">
+                    <p className="mb-1 text-xs font-semibold">{control.title}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant={control.edema?'default':'outline'} aria-pressed={control.edema} onClick={()=>controlNativeTissue(control.id,'edema')}>Com edema</Button>
+                      <Button size="sm" variant={!control.edema?'default':'outline'} aria-pressed={!control.edema} onClick={()=>controlNativeTissue(control.id,'normal')}>Sem edema</Button>
+                      <Button size="sm" variant="outline" aria-pressed={control.pressed} onClick={()=>controlNativeTissue(control.id,control.pressed?'release':'press')}>{control.pressed?'Retirar o dedo':'Comprimir tecido'}</Button>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">Modelo qualitativo, sem graduação clínica. A simulação entra no vídeo; estes controles não.</p>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {BUILT_IN_SCENES.map((preset) => (
                 <Button key={preset.name} variant="outline" className="h-auto min-h-11 whitespace-normal text-xs" onClick={() => { applyFrames(structuredClone(preset.frames)); setSelectedLayer(null) }}>{preset.name}</Button>
@@ -1339,7 +1392,7 @@ const Estudio = () => {
                   <Button size="sm" variant="outline" className="w-full" disabled={locked || !nativeId || !user?.id} onClick={loadNative}>{nativeLoading ? nativeProgress : 'Usar na gravação'}</Button>
                   {authoring.failure && <p role="alert" className="text-xs text-destructive">Não foi possível ler as apresentações locais.</p>}
                   {nativeError && <p role="alert" className="text-xs text-destructive">{nativeError}</p>}
-                  {nativeDeck ? <><p className="text-xs">Fonte local: {nativeDeck.title} · {nativeDeck.frames.length} quadros</p><Button size="sm" variant="outline" disabled={locked} onClick={restoreStored}>Voltar aos slides do projeto</Button></> : <p className="text-xs text-muted-foreground">Quadros estáticos com revelações progressivas. Não envia os slides ao servidor.</p>}
+                  {nativeDeck ? <><p className="text-xs">Fonte local: {nativeDeck.title} · {nativeDeck.frames.length} quadros</p><Button size="sm" variant="outline" disabled={locked} onClick={restoreStored}>Voltar aos slides do projeto</Button></> : <p className="text-xs text-muted-foreground">Revelações progressivas, animações de entrada e simulação de edema. Não envia os slides ao servidor.</p>}
                 </section>
                 <Button
                   variant="outline"
@@ -1359,10 +1412,7 @@ const Estudio = () => {
                     <button
                       key={slide.id}
                       type="button"
-                      onClick={() => {
-                        setSlideIndex(index)
-                        annotations.setActiveSlide(index)
-                      }}
+                      onClick={() => goToSlide(index)}
                       className={`group relative overflow-hidden rounded-md border-2 ${
                         index === slideIndex
                           ? 'border-brand-gold'
