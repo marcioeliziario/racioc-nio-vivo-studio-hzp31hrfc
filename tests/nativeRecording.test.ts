@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPilotPresentation } from '@/lib/presentations/document'
 import { planNativeFrames, prepareNativeRecording, wrapNativeText, MAX_NATIVE_FRAMES } from '@/lib/presentations/nativeRecording'
 import { getSlideLayout } from '@/lib/presentations/slideLayout'
+import { drawPreview } from '@/lib/studio/scene'
+import { defaultFrame } from '@/lib/studio/presets'
 
 const simple=()=>{
   const d=createPilotPresentation()
@@ -19,13 +21,15 @@ describe('native presentation source',()=>{
     expect(frames[0].objects[0].layout).toEqual(frames[2].objects.find(o=>o.id==='caso')?.layout)
     expect(JSON.stringify(frames)).not.toMatch(/PRIVATE_NOTE|PRIVATE_REF/)
   })
-  it('rejects unsupported interactive, animated and cropped content rather than omitting it',()=>{
-    expect(()=>planNativeFrames(createPilotPresentation())).toThrow('simulação interativa')
+  it('accepts edema and entrance animations, rejects unsupported crops and notes drawn on the slide',()=>{
+    expect(planNativeFrames(createPilotPresentation()).some(f=>f.objects.some(o=>o.kind==='simulacao'))).toBe(true)
     const doc=simple();doc.scenes[0].objects[0].motion={enter:'fade'}
-    expect(()=>planNativeFrames(doc)).toThrow('animações')
-    delete doc.scenes[0].objects[0].motion
+    expect(planNativeFrames(doc)[0].objects[0].motion?.enter).toBe('fade')
     doc.scenes[0].objects[0].layout={x:0,y:0,width:1,height:1,cropX:0}
     expect(()=>planNativeFrames(doc)).toThrow('recortes')
+    delete doc.scenes[0].objects[0].layout
+    doc.scenes[0].objects[0].annotation={type:'arrow',x:0,y:0}
+    expect(()=>planNativeFrames(doc)).toThrow('anotações')
   })
   it('limits the total count including revelations before generating any frames',()=>{
     const doc=simple()
@@ -52,12 +56,12 @@ describe('native render lifecycle (simulated browser)',()=>{
   afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()})
   const setup=()=>{
     const fillText=vi.fn(), revoke=vi.fn(), create=vi.fn().mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second').mockReturnValueOnce('blob:third')
-    const ctx={scale:vi.fn(),fillRect:vi.fn(),strokeRect:vi.fn(),measureText:(s:string)=>({width:s.length*8}),fillText}
+    const ctx={globalAlpha:1,save:vi.fn(),restore:vi.fn(),scale:vi.fn(),translate:vi.fn(),rotate:vi.fn(),beginPath:vi.fn(),rect:vi.fn(),clip:vi.fn(),moveTo:vi.fn(),lineTo:vi.fn(),bezierCurveTo:vi.fn(),quadraticCurveTo:vi.fn(),closePath:vi.fn(),arc:vi.fn(),fill:vi.fn(),stroke:vi.fn(),drawImage:vi.fn(),clearRect:vi.fn(),fillRect:vi.fn(),strokeRect:vi.fn(),measureText:(s:string)=>({width:s.length*8}),fillText}
     vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(ctx as never)
     vi.spyOn(HTMLCanvasElement.prototype,'toBlob').mockImplementation(cb=>cb(new Blob(['frame'],{type:'image/png'})))
     vi.stubGlobal('URL',{createObjectURL:create,revokeObjectURL:revoke})
     vi.stubGlobal('Image',class{src='';decode=vi.fn().mockResolvedValue(undefined)})
-    return {fillText,revoke,create}
+    return {fillText,revoke,create,ctx}
   }
   it('prepares an image per reveal, excludes private fields, and releases all URLs',async()=>{
     const {fillText,revoke}=setup()
@@ -79,4 +83,38 @@ describe('native render lifecycle (simulated browser)',()=>{
     await expect(prepareNativeRecording(doc,vi.fn())).rejects.toThrow('excede')
     expect(revoke.mock.calls).toEqual([['blob:first']])
   })
+  it('renders the interactive frame into the same live canvas sampled by both aspect compositors',async()=>{
+    const {ctx,fillText}=setup()
+    const doc=simple()
+    doc.scenes[0].objects=[{id:'edema',kind:'simulacao',title:'Edema',content:'',revealAt:0,references:['PRIVATE_REF'],reviewStatus:'em_revisao',visual:{type:'edema'},motion:{enter:'fade',durationMs:500}}]
+    const deck=await prepareNativeRecording(doc,vi.fn())
+    expect(deck.liveCanvas.width).toBe(1920)
+    expect(deck.liveCanvas.height).toBe(1080)
+    deck.playback.controlTissue('edema','press',100)
+    expect(fillText.mock.calls.some(c=>String(c[0]).includes('Compressão'))).toBe(true)
+    deck.playback.controlTissue('edema','release',200)
+    deck.playback.render(1000)
+    expect(fillText.mock.calls.some(c=>String(c[0]).includes('Depressão residual'))).toBe(true)
+    for(const aspect of ['16:9','9:16'] as const){
+      const dest=document.createElement('canvas');dest.width=aspect==='16:9'?1920:1080;dest.height=aspect==='16:9'?1080:1920
+      drawPreview(dest,{aspect,frame:defaultFrame(aspect),sources:{camera:null,screen:null,slideImage:null,slideCanvas:deck.liveCanvas,slide:null},logo:null,watermark:false,brandName:'RV'})
+    }
+    expect(ctx.drawImage.mock.calls.filter(call=>call[0]===deck.liveCanvas)).toHaveLength(2)
+    expect(JSON.stringify(fillText.mock.calls)).not.toMatch(/PRIVATE_NOTE|PRIVATE_REF/)
+    deck.dispose()
+    expect(deck.playback.render(2000)).toBe(false)
+  })
+
+  it('prepares every scene of the authored pilot including the edema demonstration',async()=>{
+    const {create}=setup()
+    let id=0;create.mockReset().mockImplementation(()=>`blob:pilot-${++id}`)
+    const doc=createPilotPresentation()
+    const native=await prepareNativeRecording(doc,vi.fn())
+    expect(native.frames.length).toBe(planNativeFrames(doc).length)
+    const idx=native.frames.findIndex(f=>f.sceneId==='palpacao')
+    native.playback.select(idx,100)
+    expect(native.playback.controls()[0].title).toBe('Palpação do edema')
+    native.dispose()
+  })
+
 })
