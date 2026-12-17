@@ -1,8 +1,9 @@
-/** Static local source for the existing audiovisual recorder. No upload or screen sharing. */
+/** Local source for the existing audiovisual recorder. No upload or screen sharing. */
 import { buildRecordingFrames, type RecordingFrame } from './recordingBridge'
 import { getSlideLayout } from './slideLayout'
 import type { PresentationDocument } from './document'
 import type { LibraryAsset } from './library'
+import { createNativePlayback, isTissueObject, restingTissue, type PlaybackPaint, type TissueState } from './nativePlayback'
 
 export const MAX_NATIVE_FRAMES = 40
 type FrameObject = RecordingFrame['objects'][number]
@@ -12,14 +13,12 @@ export interface NativeFrame extends RecordingFrame {
 
 export function planNativeFrames(doc: PresentationDocument): NativeFrame[] {
   for (const scene of doc.scenes) for (const object of scene.objects) {
-    if (object.kind === 'simulacao' || object.visual?.type === 'edema')
-      throw Error(`“${scene.title}” contém simulação interativa. Use a projeção e o compartilhamento de tela para gravá-la.`)
     if (object.kind === 'grafico' && object.visual?.type !== 'curve')
       throw Error(`“${scene.title}” contém gráfico sem dados configurados.`)
-    if (object.annotation || (object.motion?.enter && object.motion.enter !== 'none') ||
+    if (object.annotation ||
         object.layout?.cropX !== undefined || object.layout?.cropY !== undefined ||
         object.layout?.cropWidth !== undefined || object.layout?.cropHeight !== undefined)
-      throw Error(`“${scene.title}” contém anotações, recortes ou animações ainda não suportados nesta fonte estática.`)
+      throw Error(`“${scene.title}” contém anotações ou recortes ainda não suportados nesta fonte.`)
   }
   const count = doc.scenes.reduce((n, scene) => n + new Set([0, ...scene.objects.map(o => o.revealAt)]).size, 0)
   if (count > MAX_NATIVE_FRAMES) throw Error(`Limite inicial de ${MAX_NATIVE_FRAMES} quadros, incluindo revelações. Divida a aula em partes.`)
@@ -86,15 +85,43 @@ function imageObject(ctx:CanvasRenderingContext2D,object:FrameObject,image:HTMLI
   ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip()
   const scale=Math.min(w/image.naturalWidth,h/image.naturalHeight)*(object.assetScale??1)
   const dw=image.naturalWidth*scale,dh=image.naturalHeight*scale
-  ctx.translate(x+w/2,y+h/2);ctx.rotate((object.assetRotation??0)*Math.PI/180);ctx.globalAlpha=object.assetOpacity??1
+  ctx.translate(x+w/2,y+h/2);ctx.rotate((object.assetRotation??0)*Math.PI/180);ctx.globalAlpha*=object.assetOpacity??1
   ctx.drawImage(image,-dw/2,-dh/2,dw,dh);ctx.restore()
 }
-function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<string,HTMLImageElement>) {
+function edema(ctx:CanvasRenderingContext2D,state:TissueState,depth:number,x:number,y:number,w:number,h:number) {
+  const disclaimer='Modelo qualitativo. Profundidade e tempo ilustrativos, sem graduação clínica.'
+  const noteH=text(ctx,disclaimer,x,y,w,11,false,false)+4
+  const labelH=16
+  const available=h-noteH-labelH
+  const scale=Math.min(w/320,available/170)
+  if(scale<0.43)throw Error('Simulação sem espaço suficiente; amplie a caixa.')
+  ctx.save();ctx.translate(x+(w-320*scale)/2,y);ctx.scale(scale,scale)
+  const skin=()=>{ctx.moveTo(15,80);ctx.lineTo(95,80);ctx.bezierCurveTo(125,80,130,80+depth,160,80+depth);ctx.bezierCurveTo(190,80+depth,195,80,225,80);ctx.lineTo(305,80)}
+  ctx.beginPath();skin();ctx.lineTo(305,145);ctx.lineTo(15,145);ctx.closePath();ctx.fillStyle='#E5C9A2';ctx.fill()
+  if(state.edema){ctx.fillStyle='#7297B4';for(let i=0;i<18;i++){ctx.beginPath();ctx.arc(25+i%9*33,120+Math.floor(i/9)*17,4,0,Math.PI*2);ctx.fill()}}
+  ctx.beginPath();skin();ctx.strokeStyle='#B47B65';ctx.lineWidth=7;ctx.stroke()
+  ctx.save();ctx.translate(0,state.pressed?depth:0);ctx.beginPath();ctx.moveTo(143,4);ctx.lineTo(177,4);ctx.lineTo(177,48);ctx.quadraticCurveTo(177,72,160,72);ctx.quadraticCurveTo(143,72,143,48);ctx.closePath();ctx.fillStyle='#DDB39C';ctx.fill();ctx.strokeStyle='#B47B65';ctx.lineWidth=1;ctx.stroke();ctx.restore()
+  ctx.restore()
+  const label=(state.edema?'Com edema':'Sem edema')+' · '+(state.pressed?'Compressão':depth>0?'Depressão residual':'Repouso')
+  for(const candidate of ['Com edema · Depressão residual','Sem edema · Compressão','Com edema · Compressão','Sem edema · Repouso'])
+    if(text(ctx,candidate,x,y+170*scale,w,12,true,false)>labelH)throw Error('Legenda da simulação excede a caixa.')
+  text(ctx,label,x,y+170*scale,w,12,true)
+  text(ctx,disclaimer,x,y+170*scale+labelH,w,11)
+}
+function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<string,HTMLImageElement>,paint?:PlaybackPaint) {
   ctx.fillStyle='#F4EFE5';ctx.fillRect(0,0,W,H)
   if(text(ctx,frame.title,32,24,W-64,32,true,false)>76)throw Error('Título excede a altura do quadro.')
   text(ctx,frame.title,32,24,W-64,32,true)
   for(const object of frame.objects){
     const r=object.layout,x=32+r.x*(W-64),y=112+r.y*(H-136),w=r.width*(W-64),h=r.height*(H-136)
+    const motion=paint?.motion(object)
+    const transformed=Boolean(motion && (motion.opacity!==1||motion.offsetY!==0||motion.scale!==1))
+    if(transformed && motion) {
+      ctx.save();ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip()
+      ctx.globalAlpha*=motion.opacity
+      ctx.translate(x+w/2,y+h/2+motion.offsetY);ctx.scale(motion.scale,motion.scale);ctx.translate(-x-w/2,-y-h/2)
+    }
+    try {
     ctx.fillStyle='#FFFFFF';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#d8e0d8';ctx.strokeRect(x,y,w,h)
     const px=x+12,pw=w-24,py=y+12,ph=h-24
     if(pw<20||ph<20)throw Error('Área do objeto muito pequena.')
@@ -103,21 +130,25 @@ function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<str
     const flow=object.visual?.type==='flow'?object.visual.nodes.join(' → '):null
     const flowH=flow?text(ctx,flow,px,py,pw,16,true,false)+8:0
     const captionH=object.assetId&&object.assetCaption?text(ctx,object.assetCaption,px,py,pw,14,false,false)+4:0
-    const hasImage=Boolean(object.assetId), hasCurve=object.visual?.type==='curve'
-    if(hasImage&&hasCurve)throw Error('Imagem e gráfico na mesma caixa não suportados nesta etapa.')
+    const hasImage=Boolean(object.assetId), hasCurve=object.visual?.type==='curve', hasEdema=isTissueObject(object)
+    if(hasImage&&(hasCurve||hasEdema)||hasCurve&&hasEdema)throw Error('Imagem e visualização na mesma caixa não suportados nesta etapa.')
     let cy=py
     const used=titleH+contentH+flowH+captionH+(titleH?4:0)+(contentH?4:0)
-    if(used>ph || ((hasImage||hasCurve)&&ph-used<60))throw Error('Conteúdo excede a área; ajuste o layout antes de gravar.')
+    if(used>ph || ((hasImage||hasCurve||hasEdema)&&ph-used<60))throw Error('Conteúdo excede a área; ajuste o layout antes de gravar.')
     cy+=text(ctx,object.title,px,cy,pw,18,true)+(titleH?4:0)
     cy+=text(ctx,object.content,px,cy,pw,18)+(contentH?4:0)
     if(flow)cy+=text(ctx,flow,px,cy,pw,16,true)+8
     if(hasImage){const img=images.get(object.assetId!)!;const ih=y+h-12-cy-captionH;imageObject(ctx,object,img,px,cy,pw,ih);cy+=ih+4;text(ctx,object.assetCaption??'',px,cy,pw,14)}
     if(object.visual?.type==='curve')curve(ctx,object.visual,px,cy,pw,y+h-12-cy)
+    if(hasEdema){const sample=paint?.tissue(object.id)??{state:restingTissue(),depth:0};edema(ctx,sample.state,sample.depth,px,cy,pw,y+h-12-cy)}
+    } finally {if(transformed)ctx.restore()}
   }
 }
 export interface NativeRecordingDeck {
   title:string
   frames:{title:string;sceneId:string;revealStep:number;image:HTMLImageElement;url:string}[]
+  liveCanvas:HTMLCanvasElement
+  playback:ReturnType<typeof createNativePlayback<NativeFrame>>
   dispose:()=>void
 }
 async function loadImage(url:string):Promise<HTMLImageElement>{
@@ -125,7 +156,8 @@ async function loadImage(url:string):Promise<HTMLImageElement>{
 }
 export async function prepareNativeRecording(doc:PresentationDocument, getAsset:(id:string)=>Promise<LibraryAsset|null>, progress:(done:number,total:number)=>void=()=>{}):Promise<NativeRecordingDeck>{
   const frames=planNativeFrames(doc),images=new Map<string,HTMLImageElement>(),assetUrls:string[]=[],urls:string[]=[]
-  const dispose=()=>{urls.splice(0).forEach(url=>URL.revokeObjectURL(url))}
+  let playback:NativeRecordingDeck['playback']|undefined
+  const dispose=()=>{playback?.dispose();urls.splice(0).forEach(url=>URL.revokeObjectURL(url));assetUrls.splice(0).forEach(url=>URL.revokeObjectURL(url));images.clear()}
   try {
     let decodedPixels=0
     for(const id of new Set(frames.flatMap(f=>f.objects.flatMap(o=>o.assetId?[o.assetId]:[])))){
@@ -148,7 +180,10 @@ export async function prepareNativeRecording(doc:PresentationDocument, getAsset:
       output.push({title:frame.title,sceneId:frame.sceneId,revealStep:frame.revealStep,url,image:await loadImage(url)})
       progress(output.length,frames.length)
     }
-    return {title:doc.title,frames:output,dispose}
+    // Reuse the same validated raster canvas as a live source for both compositor aspects.
+    playback=createNativePlayback(frames,(frame,paint)=>drawFrame(ctx,frame,images,paint))
+    playback.render(performance.now(),true)
+    return {title:doc.title,frames:output,liveCanvas:canvas,playback,dispose}
   }catch(error){dispose();throw error}
-  finally{assetUrls.forEach(url=>URL.revokeObjectURL(url))}
+
 }
