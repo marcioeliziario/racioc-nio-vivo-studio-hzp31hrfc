@@ -50,9 +50,11 @@ const store = async (mode: IDBTransactionMode) => {
 export const saveTake = async (take: StoredTake): Promise<void> => {
   const s = await store('readwrite')
   await new Promise<void>((resolve, reject) => {
-    const req = s.put(take)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
+    const tx=s.transaction
+    tx.oncomplete=()=>resolve()
+    tx.onabort=()=>reject(tx.error??new Error('Gravação local cancelada.'))
+    tx.onerror=()=>reject(tx.error??new Error('Falha ao salvar gravação local.'))
+    s.put(take)
   })
 }
 
@@ -82,9 +84,11 @@ export const getTakeBlob = async (id: string): Promise<Blob | null> => {
 export const deleteTake = async (id: string): Promise<void> => {
   const s = await store('readwrite')
   await new Promise<void>((resolve, reject) => {
-    const req = s.delete(id)
-    req.onsuccess = () => resolve()
-    req.onerror = () => reject(req.error)
+    const tx=s.transaction
+    tx.oncomplete=()=>resolve()
+    tx.onabort=()=>reject(tx.error??new Error('Exclusão local cancelada.'))
+    tx.onerror=()=>reject(tx.error??new Error('Falha ao excluir gravação local.'))
+    s.delete(id)
   })
 }
 
