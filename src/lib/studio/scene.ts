@@ -12,6 +12,8 @@ export interface SceneSources {
   camera: HTMLVideoElement | null
   screen: HTMLVideoElement | null
   slideImage: HTMLImageElement | null
+  /** Shared live raster for authored presentations; both aspect renders sample it. */
+  slideCanvas?: HTMLCanvasElement | null
   slide: StudioSlide | null
 }
 
@@ -125,7 +127,7 @@ const drawSlide = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: Sc
 
   drawBackground(ctx, w, h, frame.slide.background)
 
-  if (useScreen && sources.screen) {
+  if (useScreen && sources.screen && sources.screen.readyState >= 2 && sources.screen.videoWidth > 0) {
     const video = sources.screen
     const vw = video.videoWidth || 1280
     const vh = video.videoHeight || 720
@@ -134,17 +136,21 @@ const drawSlide = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: Sc
     return
   }
 
-  if (img && img.complete && img.naturalWidth > 0) {
+  const live = sources.slideCanvas
+  const source = live && live.width > 0 && live.height > 0 ? live : img && img.complete && img.naturalWidth > 0 ? img : null
+  if (source) {
+    const sourceWidth = source === live ? live!.width : img!.naturalWidth
+    const sourceHeight = source === live ? live!.height : img!.naturalHeight
     const base =
       frame.slide.fit === 'cover'
-        ? coverRect(img.naturalWidth, img.naturalHeight, w, h)
-        : containRect(img.naturalWidth, img.naturalHeight, w, h)
+        ? coverRect(sourceWidth, sourceHeight, w, h)
+        : containRect(sourceWidth, sourceHeight, w, h)
     const zoom = Math.max(0.5, Math.min(3, frame.slide.zoom || 1))
     const dw = base.w * zoom
     const dh = base.h * zoom
     const dx = base.x - (dw - base.w) / 2 + (frame.slide.offsetX || 0) * w
     const dy = base.y - (dh - base.h) / 2 + (frame.slide.offsetY || 0) * h
-    ctx.drawImage(img, dx, dy, dw, dh)
+    ctx.drawImage(source, dx, dy, dw, dh)
   } else {
     drawEmptyState(ctx, w, h, opts.brandName || BRAND.name)
   }
@@ -153,7 +159,7 @@ const drawSlide = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: Sc
 const drawCamera = (ctx: CanvasRenderingContext2D, w: number, h: number, opts: SceneOptions) => {
   const { frame, sources, aspect } = opts
   const video = sources.camera
-  if (!video || !frame.camera.visible) return
+  if (!video || !frame.camera.visible || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return
   const vw = video.videoWidth || 1280
   const vh = video.videoHeight || 720
   if (!vw || !vh) return
@@ -370,7 +376,7 @@ export const drawFrame = (
   ctx.save()
   ctx.clearRect(0, 0, w, h)
 
-  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera) {
+  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera && opts.sources.camera.readyState >= 2 && opts.sources.camera.videoWidth > 0) {
     drawBackground(ctx, w, h, 'marca')
     const video = opts.sources.camera
     const vw = video.videoWidth || 1280
@@ -395,7 +401,7 @@ export const drawFrame = (
 
   annotations?.draw(ctx, w, h)
   drawPrompt(ctx, w, h, opts)
-  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera) {
+  if (opts.frame.mode === 'camada_cheia' && opts.sources.camera && opts.sources.camera.readyState >= 2 && opts.sources.camera.videoWidth > 0) {
     // Nesse modo as camadas normais não foram compostas: título e logomarca
     // ainda precisam aparecer sobre a câmera em tela cheia.
     drawTitle(ctx, w, h, opts)

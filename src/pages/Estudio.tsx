@@ -85,13 +85,63 @@ import {
 } from '@/lib/studio/recordingFlow'
 import { shouldFailPersist } from '@/lib/studio/devFaults'
 import { readLocalProjectConfig, writeLocalProjectConfig } from '@/lib/studio/sceneEditor'
+import { useStudioAuth } from '@/context/StudioAuth'
+import { loadDocuments, presentationsKey } from '@/lib/presentations/storage'
+import { createLibrary } from '@/lib/presentations/library'
+import { prepareNativeRecording, type NativeRecordingDeck } from '@/lib/presentations/nativeRecording'
+import type { EdemaAction } from '@/lib/presentations/nativePlayback'
+import { createAudioMixer, type RecordingAudioMixer, type AudioLevels } from '@/lib/studio/audioMixer'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
   const navigate = useNavigate()
+  const { user } = useStudioAuth()
+  const [nativeSource, setNativeSource] = useState<{ deck: NativeRecordingDeck; owner: string; project: string } | null>(null)
+  const nativeDeck = nativeSource && nativeSource.owner === user?.id && nativeSource.project === projectId ? nativeSource.deck : null
+  const [nativeLoading, setNativeLoading] = useState(false)
+  const [nativeProgress, setNativeProgress] = useState('')
+  const [nativeId, setNativeId] = useState('')
+  const [nativeError, setNativeError] = useState('')
+  const [,refreshNativeControls] = useState(0)
+  const nativeGeneration = useRef(0)
+  const nativeBusy = useRef(false)
+  const nativeFailed = useRef(false)
+  const nativeCurrent = useRef<NativeRecordingDeck | null>(null)
+  const authoring = useMemo(() => loadDocuments(presentationsKey(user?.id)), [user?.id])
+  useEffect(() => {
+    ++nativeGeneration.current
+    nativeBusy.current = false
+    nativeFailed.current = false
+    setNativeSource(null); setNativeLoading(false); setNativeId(''); setNativeError('')
+    return () => {
+      ++nativeGeneration.current
+      nativeCurrent.current?.dispose()
+      nativeCurrent.current = null
+    }
+  }, [user?.id, projectId])
+
+  const reportNativeFailure = (error:unknown) => {
+    if(nativeFailed.current)return
+    nativeFailed.current=true
+    const message = 'Fonte dinâmica interrompida. Se estiver gravando, finalize a tomada e recarregue a apresentação. ' + (error instanceof Error ? error.message : '')
+    setNativeError(message)
+    toast.error(message)
+  }
+  useEffect(() => {
+    if (!nativeDeck) return
+    let raf = 0
+    const animate = (now:number) => {
+      if(nativeFailed.current)return
+      try {nativeDeck.playback.render(now)}
+      catch(error){reportNativeFailure(error);return}
+      raf = requestAnimationFrame(animate)
+    }
+    raf = requestAnimationFrame(animate)
+    return () => cancelAnimationFrame(raf)
+  }, [nativeDeck])
 
   const [project, setProject] = useState<StudioProject | null>(null)
-  const [slides, setSlides] = useState<StudioSlide[]>([])
+  const [storedSlides, setSlides] = useState<StudioSlide[]>([])
   const [settings, setSettings] = useState<StudioSettings | null>(null)
   const [config, setConfig] = useState(() => mergeConfig(null))
   const [promptText, setPromptText] = useState('')
@@ -139,6 +189,27 @@ const Estudio = () => {
   const [recoveryClosed, setRecoveryClosed] = useState(false)
 
   const media = useMediaDevices()
+  const [includeCamera,setIncludeCamera]=useState(true)
+  const [includeVoice,setIncludeVoice]=useState(true)
+  const [microphoneId,setMicrophoneId]=useState('')
+  const [voiceProcessing,setVoiceProcessing]=useState(true)
+  const [levels,setLevels]=useState<AudioLevels>({voice:1,clip:0.8})
+  const [playingClip,setPlayingClip]=useState<string|null>(null)
+  const audioMixer=useRef<RecordingAudioMixer|null>(null)
+  const audioGeneration=useRef(0)
+  const clipGeneration=useRef(0)
+  const closeMixer=()=>{
+    ++audioGeneration.current
+    ++clipGeneration.current
+    const old=audioMixer.current;audioMixer.current=null
+    if(old)void old.close()
+    setPlayingClip(null)
+  }
+  const stopDidactic=()=>{++clipGeneration.current;audioMixer.current?.stopClip();setPlayingClip(null)}
+  useEffect(()=>()=>{++audioGeneration.current;const old=audioMixer.current;audioMixer.current=null;if(old)void old.close()},[projectId,user?.id])
+  useEffect(()=>{audioMixer.current?.setLevels(levels)},[levels])
+  // A lost microphone remains visible as a warning; the stable mixed track is not replaced.
+  useEffect(()=>{if(includeVoice&&media.status.microphone==='idle'&&media.status.error?.includes('Microfone desconectado'))toast.error(media.status.error)},[media.status.microphone,media.status.error,includeVoice])
   const annotations = useAnnotations(0)
 
   const recorder = useStudioRecorder({
@@ -176,6 +247,10 @@ const Estudio = () => {
     navigate(to)
   }
 
+  const slides = useMemo<StudioSlide[]>(() => nativeDeck ? nativeDeck.frames.map((frame, position) => ({
+    id: 'native-' + position, project: projectId, owner: user?.id ?? '', position, title: frame.title,
+    notes: '', kind: 'imagem', created: '', updated: '',
+  })) : storedSlides, [nativeDeck, storedSlides, projectId, user?.id])
   const activeAspect = config.activeAspect
   const frame: FrameConfig = config.frames[activeAspect]
   const activeSlide = slides[slideIndex] ?? null
@@ -245,7 +320,7 @@ const Estudio = () => {
   // Pré-carrega as imagens dos slides para desenhar no canvas
   useEffect(() => {
     const next: Record<string, HTMLImageElement> = {}
-    slides.forEach((slide) => {
+    storedSlides.forEach((slide) => {
       const url = slideImageUrl(slide)
       if (!url) return
       const img = new Image()
@@ -254,7 +329,7 @@ const Estudio = () => {
       next[slide.id] = img
     })
     setImages(next)
-  }, [slides])
+  }, [storedSlides])
 
   useEffect(() => {
     if (!settings?.logo) {
@@ -305,9 +380,10 @@ const Estudio = () => {
 
   const sources = useMemo(
     () => ({
-      camera: media.cameraVideoRef.current,
+      camera: includeCamera && media.status.camera==='granted' ? media.cameraVideoRef.current : null,
       screen: media.screenVideoRef.current,
-      slideImage: activeSlide ? (images[activeSlide.id] ?? null) : null,
+      slideCanvas: nativeDeck?.liveCanvas ?? null,
+      slideImage: nativeDeck ? (nativeDeck.frames[slideIndex]?.image ?? null) : activeSlide ? (images[activeSlide.id] ?? null) : null,
       slide:
         useScreen && media.status.screen === 'granted'
           ? ({ ...activeSlide, kind: 'tela' } as StudioSlide)
@@ -316,15 +392,19 @@ const Estudio = () => {
     [
       activeSlide,
       images,
+      nativeDeck,
+      slideIndex,
       media.cameraVideoRef,
       media.screenVideoRef,
+      includeCamera,
+      media.status.camera,
       media.status.screen,
       useScreen,
     ],
   )
 
   const handleImport = async (files: FileList | null) => {
-    if (!files?.length) return
+    if (!files?.length || nativeDeck || nativeBusy.current) return
     setImporting(true)
     try {
       let position = slides.length
@@ -376,7 +456,8 @@ const Estudio = () => {
   }
 
   const startRecording = async () => {
-    if (startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
+    if(nativeDeck && nativeFailed.current){toast.error('Recarregue a apresentação antes de gravar.');return}
+    if (nativeBusy.current || importing || startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
     startLockRef.current = true
     setStarting(true)
     requestedOutputsRef.current = recordingOutputs(outputMode)
@@ -386,17 +467,39 @@ const Estudio = () => {
     lastResultsRef.current = []
     unrecoverableCountRef.current = 0
     savedResultsRef.current = []
-    if (!media.cameraStreamRef.current) {
-      const stream = await media.requestCamera({ video: true, audio: true }).catch(() => null)
-      if (!stream) {
-        toast.error('Autorize o acesso à câmera e ao microfone para gravar.')
-        startLockRef.current = false
-        setStarting(false)
-        return
+    closeMixer()
+    const generation=audioGeneration.current
+    try {
+      // Resume Web Audio directly from the record gesture, before permission dialogs.
+      const hasClips=Boolean(nativeDeck?.audioClips.size)
+      if(includeVoice||hasClips){
+        const context=new AudioContext()
+        const mixer=createAudioMixer(context,{levels,hasClips,onClipEnd:()=>setPlayingClip(null)})
+        audioMixer.current=mixer
+        await mixer.resume()
+        if(!mixer.track)throw Error('O navegador não disponibilizou a faixa de áudio.')
       }
-      // dá um frame para o vídeo começar a produzir imagem
-      await new Promise((resolve) => setTimeout(resolve, 500))
-      setMediaTick((t) => t + 1)
+      if(generation!==audioGeneration.current)return
+      if(includeCamera&&!media.cameraStreamRef.current?.getVideoTracks().some(t=>t.readyState==='live')){
+        if(!await media.requestCamera())throw Error('Autorize a câmera ou desmarque sua inclusão.')
+        await new Promise(resolve=>setTimeout(resolve,300))
+      }
+      if(generation!==audioGeneration.current)return
+      if(includeVoice&&!media.microphoneStreamRef.current?.getAudioTracks().some(t=>t.readyState==='live')){
+        if(!await media.requestMicrophone(microphoneId,voiceProcessing))throw Error('Autorize o microfone ou desmarque sua inclusão.')
+      }
+      if(generation!==audioGeneration.current)return
+      if(includeVoice){
+        const stream=media.microphoneStreamRef.current
+        if(!stream?.getAudioTracks().some(t=>t.readyState==='live'))throw Error('Microfone não está ativo.')
+        audioMixer.current?.attachVoice(stream)
+      }
+      setMediaTick(t=>t+1)
+    }catch(error){
+      if(generation!==audioGeneration.current)return
+      closeMixer();startLockRef.current=false;setStarting(false)
+      toast.error((error as Error).message||'Não foi possível preparar as fontes de mídia.')
+      return
     }
     setResults([])
     if (config.countdown > 0) {
@@ -411,13 +514,19 @@ const Estudio = () => {
     setCountdown(null)
     setStarting(false)
     startLockRef.current = false
-    const audio = media.buildRecordingAudioTrack()
-    if (!audio) toast.warning('Gravando sem áudio: nenhum microfone ativo.')
+    if(includeVoice&&!media.microphoneStreamRef.current?.getAudioTracks().some(t=>t.readyState==='live')){
+      closeMixer();toast.error('Microfone desconectado antes da gravação.');return
+    }
+    const audio = audioMixer.current?.track??null
+    if((includeVoice||nativeDeck?.audioClips.size)&&(!audio||audio.readyState!=='live')){
+      closeMixer();toast.error('Faixa de áudio indisponível. Prepare a gravação novamente.');return
+    }
     setGuardBypass(false)
     dispatchFinalization({ type: 'START' })
     const started = recorder.start(requestedOutputsRef.current, audio)
     if (!started) {
       // nenhum gravador iniciou: volta ao repouso e libera a navegação
+      closeMixer()
       dispatchFinalization({ type: 'RESET' })
       toast.error('Não foi possível iniciar o MediaRecorder neste navegador.')
     }
@@ -501,6 +610,7 @@ const Estudio = () => {
    * NUNCA re-executa esta função (ver recoverFailedAspects).
    */
   const finishRecording = async () => {
+    stopDidactic()
     setBusy(true)
     dispatchFinalization({ type: 'FINALIZING' })
     try {
@@ -511,6 +621,7 @@ const Estudio = () => {
           // formatos que falharam só no storage) para o recovery
           stopRecorders: async () => {
             const all = await recorder.stop()
+            closeMixer()
             lastResultsRef.current = all.slice()
             return all
           },
@@ -533,7 +644,8 @@ const Estudio = () => {
 
       const allSaved = outcome.failed.length === 0
       if (allSaved) {
-        const thumb = await captureThumbnail()
+        // Native authored presentation frames must never be uploaded as a project thumbnail.
+        const thumb = nativeDeck ? null : await captureThumbnail()
         if (thumb && project) {
           const form = new FormData()
           form.append('thumbnail', thumb, 'capa.jpg')
@@ -566,6 +678,7 @@ const Estudio = () => {
       dispatchFinalization({ type: 'SAVE_FAILED' })
       toast.error(`Falha ao concluir a gravação: ${message}`)
     } finally {
+      closeMixer()
       setBusy(false)
     }
   }
@@ -662,10 +775,74 @@ const Estudio = () => {
     }
   }
 
+  const loadNative = async () => {
+    if (nativeBusy.current || importing || starting || countdown !== null || blockActive || busy || recorder.status !== 'idle') return
+    if (annotations.strokes.length) { setNativeError('Limpe as anotações atuais antes de trocar a fonte de slides.'); return }
+    const document = authoring.docs.find(d => d.id === nativeId)
+    if (!document || !user?.id) return
+    const generation = nativeGeneration.current
+    nativeBusy.current = true
+    setNativeLoading(true); setNativeError(''); setNativeProgress('Validando apresentação…')
+    try {
+      const library = createLibrary()
+      const candidate = await prepareNativeRecording(document, id => library.get(user.id, id), (done,total) => {
+        if (generation === nativeGeneration.current) setNativeProgress(`Preparando ${done}/${total} quadros…`)
+      })
+      if (generation !== nativeGeneration.current) {candidate.dispose(); return}
+      closeMixer()
+      nativeCurrent.current?.dispose()
+      nativeCurrent.current = candidate
+      nativeFailed.current = false
+      setNativeSource({deck:candidate,owner:user.id,project:projectId}); setUseScreen(false); setSlideIndex(0); annotations.setActiveSlide(0)
+    } catch(error) {
+      if(generation === nativeGeneration.current) setNativeError((error as Error).message || 'Não foi possível preparar a apresentação.')
+    } finally {
+      if(generation === nativeGeneration.current){nativeBusy.current=false;setNativeLoading(false);setNativeProgress('')}
+    }
+  }
+  const restoreStored = () => {
+    if (nativeBusy.current || starting || countdown !== null || blockActive || busy || recorder.status !== 'idle') return
+    if (annotations.strokes.length) {setNativeError('Limpe as anotações atuais antes de trocar a fonte de slides.');return}
+    closeMixer()
+    nativeCurrent.current?.dispose(); nativeCurrent.current = null
+    nativeFailed.current = false
+    setNativeSource(null); setNativeError(''); setSlideIndex(0); annotations.setActiveSlide(0)
+  }
   const goToSlide = (index: number) => {
     if (index < 0 || index >= slides.length) return
+    if(nativeDeck && nativeFailed.current)return
+    if(index!==slideIndex)stopDidactic()
+    try {nativeDeck?.playback.select(index,performance.now())}
+    catch(error){reportNativeFailure(error);return}
     setSlideIndex(index)
     annotations.setActiveSlide(index)
+  }
+
+  const playDidactic=async(id:string)=>{
+    const blob=nativeDeck?.audioClips.get(id)
+    if(!blob||!nativeDeck?.visibleAudio(slideIndex).some(clip=>clip.id===id)||starting||countdown!==null||busy||recorder.status==='processing'||recorder.status==='paused')return
+    if(playingClip===id){stopDidactic();return}
+    audioMixer.current?.stopClip()
+    const clipToken=++clipGeneration.current
+    try{
+      let mixer=audioMixer.current
+      if(!mixer){
+        if(recorder.status==='recording')throw Error('Mixer da tomada indisponível.')
+        mixer=createAudioMixer(new AudioContext(),{levels,hasClips:true,onClipEnd:()=>setPlayingClip(null)})
+        audioMixer.current=mixer
+      }
+      const generation=audioGeneration.current
+      setPlayingClip(id)
+      await mixer.resume()
+      if(generation!==audioGeneration.current||clipToken!==clipGeneration.current||mixer!==audioMixer.current)return
+      const played=await mixer.playClip(blob)
+      if(!played&&generation===audioGeneration.current&&clipToken===clipGeneration.current)setPlayingClip(current=>current===id?null:current)
+    }catch(error){if(clipToken===clipGeneration.current){setPlayingClip(null);toast.error((error as Error).message||'Não foi possível reproduzir o áudio.')}}
+  }
+  const controlNativeTissue = (id:string,action:EdemaAction) => {
+    if(nativeFailed.current)return
+    try {if(nativeDeck?.playback.controlTissue(id,action,performance.now()))refreshNativeControls(v=>v+1)}
+    catch(error){reportNativeFailure(error)}
   }
 
   if (loading) {
@@ -679,7 +856,7 @@ const Estudio = () => {
   }
 
   const recording = recorder.status === 'recording' || recorder.status === 'paused'
-  const locked = starting || countdown !== null || recording || busy || blockActive || recorder.status === 'processing'
+  const locked = media.status.camera==='requesting' || media.status.microphone==='requesting' || nativeLoading || importing || starting || countdown !== null || recording || busy || blockActive || recorder.status === 'processing'
 
   return (
     <div className="mx-auto w-full max-w-[1600px] px-4 py-5">
@@ -759,6 +936,7 @@ const Estudio = () => {
             variant="outline"
             size="sm"
             className="gap-2"
+            disabled={nativeLoading}
             onClick={() => setUseScreen((v) => !v)}
           >
             <MonitorUp className="h-4 w-4" />
@@ -791,19 +969,12 @@ const Estudio = () => {
         <div className="space-y-3">
           {/* Barra de mídia e gravação */}
           <div className="rv-card flex flex-wrap items-center gap-2 p-3">
-            {media.status.camera !== 'granted' ? (
-              <Button
-                size="sm"
-                className="gap-2"
-                onClick={() => media.requestCamera({ video: true, audio: true })}
-              >
-                <Camera className="h-4 w-4" /> Permitir câmera e microfone
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" className="gap-2" onClick={() => media.stopAll()}>
-                <Camera className="h-4 w-4" /> Desligar câmera
-              </Button>
-            )}
+            <Button size="sm" variant="outline" className="gap-2" disabled={locked||!includeCamera||media.status.camera==='requesting'} onClick={()=>media.status.camera==='granted'?media.stopCamera():void media.requestCamera()}>
+              <Camera className="h-4 w-4" /> {media.status.camera==='granted'?'Desligar câmera':'Ativar câmera'}
+            </Button>
+            <Button size="sm" variant="outline" className="gap-2" disabled={locked||!includeVoice||media.status.microphone==='requesting'} onClick={()=>media.status.microphone==='granted'?media.stopMicrophone():void media.requestMicrophone(microphoneId,voiceProcessing)}>
+              <Mic className="h-4 w-4" /> {media.status.microphone==='granted'?'Desligar microfone':'Ativar microfone'}
+            </Button>
             <Button
               size="sm"
               variant="outline"
@@ -840,7 +1011,7 @@ const Estudio = () => {
                   variant="outline"
                   className="gap-2"
                   onClick={() =>
-                    recorder.status === 'paused' ? recorder.resume() : recorder.pause()
+                    recorder.status === 'paused' ? recorder.resume() : (stopDidactic(),recorder.pause())
                   }
                 >
                   {recorder.status === 'paused' ? (
@@ -915,11 +1086,37 @@ const Estudio = () => {
             ) : null}
           </div>
 
+          <section className="rv-card space-y-3 p-3" aria-label="Áudio e fontes de mídia">
+            <div className="flex flex-wrap gap-4 text-xs">
+              <label className="flex items-center gap-2"><input type="checkbox" checked={includeCamera} disabled={locked} onChange={e=>{setIncludeCamera(e.target.checked);if(!e.target.checked)media.stopCamera()}}/> Incluir câmera</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={includeVoice} disabled={locked} onChange={e=>{setIncludeVoice(e.target.checked);if(!e.target.checked)media.stopMicrophone()}}/> Incluir microfone</label>
+              <label className="flex items-center gap-2"><input type="checkbox" checked={voiceProcessing} disabled={locked||!includeVoice} onChange={e=>{setVoiceProcessing(e.target.checked);media.stopMicrophone()}}/> Processamento de voz</label>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="space-y-1 text-xs">Microfone
+                <select className="block w-full rounded border bg-background p-2" value={microphoneId} disabled={locked||!includeVoice||media.status.microphone==='requesting'} onChange={e=>{setMicrophoneId(e.target.value);media.stopMicrophone()}}>
+                  <option value="">Padrão do sistema</option>
+                  {media.microphones.filter(d=>d.deviceId).map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label||`Microfone ${i+1}`}</option>)}
+                </select>
+              </label>
+              <label className="space-y-1 text-xs">Voz: {Math.round(levels.voice*100)}%
+                <input className="block w-full" type="range" min="0" max="100" value={Math.round(levels.voice*100)} onChange={e=>setLevels(p=>({...p,voice:Number(e.target.value)/100}))}/>
+              </label>
+              <label className="space-y-1 text-xs">Áudio didático: {Math.round(levels.clip*100)}%
+                <input className="block w-full" type="range" min="0" max="100" value={Math.round(levels.clip*100)} onChange={e=>setLevels(p=>({...p,clip:Number(e.target.value)/100}))}/>
+              </label>
+            </div>
+            {media.status.clipping&&<p role="alert" className="text-xs text-destructive">Sinal do microfone muito alto. Reduza o ganho físico do dispositivo.</p>}
+            {nativeDeck?.visibleAudio(slideIndex).map(clip=><div key={clip.id} className="flex items-center justify-between gap-2 text-sm"><span>{clip.title}</span><Button size="sm" variant="outline" disabled={starting||countdown!==null||busy||recorder.status==='paused'||recorder.status==='processing'} onClick={()=>void playDidactic(clip.id)}>{playingClip===clip.id?'Parar':'Reproduzir'}</Button></div>)}
+            {Boolean(nativeDeck?.audioClips.size)&&<p className="text-xs text-muted-foreground">Use fones de ouvido para evitar que o microfone recapture os sons didáticos. O processamento de voz não é aplicado aos arquivos de áudio.</p>}
+            {!includeCamera&&!includeVoice&&!nativeDeck?.audioClips.size&&<p className="text-xs text-muted-foreground">Gravação sem câmera e sem áudio.</p>}
+          </section>
+
           {countdown !== null ? (
             <div className="rounded-lg border border-brand-gold/50 bg-brand-gold/10 px-4 py-2 text-sm font-medium text-foreground">
               <div className="flex items-center justify-between gap-2">
                 <span>Gravando em {countdown}…</span>
-                <Button size="sm" variant="outline" onClick={() => { startLockRef.current = false; setStarting(false); setCountdown(null) }}>Cancelar</Button>
+                <Button size="sm" variant="outline" onClick={() => { startLockRef.current = false; closeMixer(); setStarting(false); setCountdown(null) }}>Cancelar</Button>
               </div>
             </div>
           ) : null}
@@ -1015,6 +1212,22 @@ const Estudio = () => {
               </div>
               <span className="text-xs text-muted-foreground">Aplicar composição nos dois quadros</span>
             </div>
+            {nativeDeck && !(useScreen && media.status.screen === 'granted') && (
+              <div className="space-y-2" aria-label="Controles de apresentação dinâmica">
+                {nativeDeck.playback.hasMotion() && <Button size="sm" variant="outline" onClick={()=>{if(nativeFailed.current)return;try{nativeDeck.playback.replay(performance.now())}catch(error){reportNativeFailure(error)}}}>Reproduzir entradas do quadro</Button>}
+                {nativeDeck.playback.controls().map(control=>(
+                  <div key={control.id} className="rounded border p-2">
+                    <p className="mb-1 text-xs font-semibold">{control.title}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant={control.edema?'default':'outline'} aria-pressed={control.edema} onClick={()=>controlNativeTissue(control.id,'edema')}>Com edema</Button>
+                      <Button size="sm" variant={!control.edema?'default':'outline'} aria-pressed={!control.edema} onClick={()=>controlNativeTissue(control.id,'normal')}>Sem edema</Button>
+                      <Button size="sm" variant="outline" aria-pressed={control.pressed} onClick={()=>controlNativeTissue(control.id,control.pressed?'release':'press')}>{control.pressed?'Retirar o dedo':'Comprimir tecido'}</Button>
+                    </div>
+                    <p className="mt-1 text-xs text-muted-foreground">Modelo qualitativo, sem graduação clínica. A simulação entra no vídeo; estes controles não.</p>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               {BUILT_IN_SCENES.map((preset) => (
                 <Button key={preset.name} variant="outline" className="h-auto min-h-11 whitespace-normal text-xs" onClick={() => { applyFrames(structuredClone(preset.frames)); setSelectedLayer(null) }}>{preset.name}</Button>
@@ -1283,11 +1496,22 @@ const Estudio = () => {
               </TabsList>
 
               <TabsContent value="slides" className="m-0 p-3">
+                <section className="mb-3 space-y-2 rounded border p-3" aria-label="Apresentações RV locais">
+                  <Label htmlFor="native-deck">Apresentação RV deste navegador</Label>
+                  <select id="native-deck" className="w-full rounded border bg-background p-2 text-xs" value={nativeId} disabled={locked} onChange={e=>setNativeId(e.target.value)}>
+                    <option value="">Selecione uma apresentação</option>
+                    {authoring.docs.map(d=><option key={d.id} value={d.id}>{d.title}</option>)}
+                  </select>
+                  <Button size="sm" variant="outline" className="w-full" disabled={locked || !nativeId || !user?.id} onClick={loadNative}>{nativeLoading ? nativeProgress : 'Usar na gravação'}</Button>
+                  {authoring.failure && <p role="alert" className="text-xs text-destructive">Não foi possível ler as apresentações locais.</p>}
+                  {nativeError && <p role="alert" className="text-xs text-destructive">{nativeError}</p>}
+                  {nativeDeck ? <><p className="text-xs">Fonte local: {nativeDeck.title} · {nativeDeck.frames.length} quadros</p><Button size="sm" variant="outline" disabled={locked} onClick={restoreStored}>Voltar aos slides do projeto</Button></> : <p className="text-xs text-muted-foreground">Revelações progressivas, animações de entrada e simulação de edema. Não envia os slides ao servidor.</p>}
+                </section>
                 <Button
                   variant="outline"
                   className="w-full gap-2 border-dashed"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={importing}
+                  disabled={locked || Boolean(nativeDeck)}
                 >
                   {importing ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1301,10 +1525,7 @@ const Estudio = () => {
                     <button
                       key={slide.id}
                       type="button"
-                      onClick={() => {
-                        setSlideIndex(index)
-                        annotations.setActiveSlide(index)
-                      }}
+                      onClick={() => goToSlide(index)}
                       className={`group relative overflow-hidden rounded-md border-2 ${
                         index === slideIndex
                           ? 'border-brand-gold'
@@ -1312,14 +1533,14 @@ const Estudio = () => {
                       }`}
                     >
                       <img
-                        src={slideImageUrl(slide)}
+                        src={nativeDeck?.frames[index]?.url ?? slideImageUrl(slide)}
                         alt={slide.title}
                         className="aspect-video w-full object-cover"
                       />
                       <span className="absolute bottom-0 left-0 right-0 bg-black/55 px-1 py-0.5 text-left text-[9px] text-white/90">
                         {index + 1}
                       </span>
-                      <span
+                      {!nativeDeck && !locked && <span
                         role="button"
                         tabIndex={0}
                         onClick={(e) => {
@@ -1332,7 +1553,7 @@ const Estudio = () => {
                         className="absolute right-1 top-1 hidden rounded bg-black/60 p-1 text-white group-hover:block"
                       >
                         <Trash2 className="h-3 w-3" />
-                      </span>
+                      </span>}
                     </button>
                   ))}
                 </div>
