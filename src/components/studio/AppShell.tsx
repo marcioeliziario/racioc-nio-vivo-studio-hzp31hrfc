@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
+import { Activity, FilmIcon, LayoutGrid, LogOut, Settings, Smartphone, Tablet } from 'lucide-react'
 import { useStudioAuth } from '@/context/StudioAuth'
 import { Button } from '@/components/ui/button'
 import ConnectIpadDialog from '@/components/studio/ConnectIpadDialog'
@@ -9,6 +9,7 @@ import { cn } from '@/lib/utils'
 const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
   { to: '/apresentacoes', label: 'Apresentações', icon: FilmIcon },
+  { to: '/ecg-lab', label: 'ECG Lab', icon: Activity },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
   { to: '/controle-apresentacao', label: 'Controle de slides', icon: Smartphone },
 ]
@@ -66,6 +67,7 @@ const AppShell = () => {
             </nav>
           </div>
           <div className="flex items-center gap-3">
+            <NavLink to="/ecg-lab" aria-label="ECG Lab" className="rounded border p-2 text-[#344E43] md:hidden"><Activity className="h-4 w-4"/></NavLink>
             <NavLink to="/controle-apresentacao" aria-label="Controle de slides" className="rounded border p-2 text-[#344E43] md:hidden"><Smartphone className="h-4 w-4"/></NavLink>
             <span className="hidden text-right text-xs leading-tight text-muted-foreground sm:block">
               <span className="block font-medium text-foreground">
@@ -123,3 +125,4 @@ const AppShell = () => {
 }
 
 export default AppShell
+

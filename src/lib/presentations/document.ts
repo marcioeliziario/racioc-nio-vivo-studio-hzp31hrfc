@@ -5,7 +5,9 @@
 export type ReviewStatus = 'em_revisao' | 'aprovado'
 export type ObjectKind = 'titulo' | 'texto' | 'pergunta' | 'quadro' | 'diagrama' | 'grafico' | 'simulacao'
 
-export type ScientificVisualData = { type: 'edema' } | { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
+import type { EcgVisual } from '../ecg/schema'
+
+export type ScientificVisualData = EcgVisual | { type: 'edema' } | { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
 
 export interface EducationalObject {
   visual?: ScientificVisualData
@@ -108,3 +110,4 @@ export function createPilotPresentation(): PresentationDocument {
     ],
   }
 }
+

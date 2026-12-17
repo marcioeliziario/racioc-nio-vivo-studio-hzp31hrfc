@@ -1,7 +1,14 @@
+import { EcgSimulation } from './EcgSimulation'
+import { ecgVisualSchema } from '@/lib/ecg/schema'
 import { EdemaSimulation } from './EdemaSimulation'
 import type { EducationalObject } from '@/lib/presentations/document'
 
 export function ScientificVisual({ object }: { object: EducationalObject }) {
+  if (object.kind === 'simulacao' && object.visual?.type === 'ecg') {
+    const parsed=ecgVisualSchema.safeParse(object.visual)
+    if(!parsed.success)return <p role="alert">Configuração de ECG inválida.</p>
+    return <EcgSimulation key={object.id} objectId={object.id} config={parsed.data.config} compact/>
+  }
   if (object.kind === 'simulacao') return <EdemaSimulation key={object.id} objectId={object.id}/>
   if (object.kind === 'diagrama') {
     const nodes = object.visual?.type === 'flow' ? object.visual.nodes : object.content.split('→').map(s=>s.trim()).filter(Boolean)
@@ -32,3 +39,4 @@ export function ScientificVisual({ object }: { object: EducationalObject }) {
     <figcaption className="mt-2 text-center text-xs">Representação didática qualitativa. Valores normalizados ilustrativos, sem validação clínica.</figcaption>
   </figure>
 }
+

@@ -20,6 +20,7 @@ import Configuracoes from './pages/Configuracoes'
 import Controle from './pages/Controle'
 import PresenterRemote from './pages/PresenterRemote'
 import NotFound from './pages/NotFound'
+import EcgLab from './pages/EcgLab'
 
 const RequireAuth = ({ children }: { children: React.ReactNode }) => {
   const { user, isLoading } = useStudioAuth()
@@ -60,6 +61,7 @@ const router = createBrowserRouter(
         <Route path="/" element={<Navigate to="/biblioteca" replace />} />
         <Route path="/biblioteca" element={<Biblioteca />} />
         <Route path="/apresentacoes" element={<Apresentacoes />} />
+        <Route path="/ecg-lab" element={<EcgLab />} />
         <Route path="/estudio/:projectId" element={<Estudio />} />
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/controle" element={<Controle />} />
@@ -80,3 +82,4 @@ const App = () => (
 )
 
 export default App
+

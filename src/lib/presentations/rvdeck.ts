@@ -2,6 +2,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate'
 import type { PresentationDocument } from './document'
 import type { LibraryAsset, LibraryAssetKind, LibraryAssetMeta } from './library'
 import { hashAsset } from './library'
+import { ecgVisualSchema } from '../ecg/schema'
 
 export const RVDECK_VERSION = 2 as const
 export const RVDECK_LEGACY_VERSION = 1 as const
@@ -75,6 +76,7 @@ const validateDocument = (document: PresentationDocument) => {
   if (new Set(ids).size !== ids.length) throw new Error('IDs duplicados no documento RVDeck')
   for (const scene of document.scenes) {
     for (const object of scene.objects) {
+      if (object.visual?.type === 'ecg' && (object.kind !== 'simulacao' || !ecgVisualSchema.safeParse(object.visual).success)) throw new Error('Objeto ECG inválido ou versão incompatível')
       if (!object.id || !object.kind || !object.reviewStatus || !Number.isInteger(object.revealAt) || object.revealAt < 0) {
         throw new Error('Objeto RVDeck inválido')
       }
@@ -191,3 +193,4 @@ export const remapRvDeckIds = (document: PresentationDocument, assetIds: string[
     assetMap,
   }
 }
+
