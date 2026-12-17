@@ -21,6 +21,7 @@ import Controle from './pages/Controle'
 import PresenterRemote from './pages/PresenterRemote'
 import NotFound from './pages/NotFound'
 import EcgLab from './pages/EcgLab'
+import CardioLab from './pages/CardioLab'
 
 const RequireAuth = ({ children }: { children: React.ReactNode }) => {
   const { user, isLoading } = useStudioAuth()
@@ -62,6 +63,7 @@ const router = createBrowserRouter(
         <Route path="/biblioteca" element={<Biblioteca />} />
         <Route path="/apresentacoes" element={<Apresentacoes />} />
         <Route path="/laboratorio/ecg" element={<EcgLab />} />
+        <Route path="/laboratorio/cardio" element={<CardioLab />} />
         <Route path="/estudio/:projectId" element={<Estudio />} />
         <Route path="/configuracoes" element={<Configuracoes />} />
         <Route path="/controle" element={<Controle />} />
