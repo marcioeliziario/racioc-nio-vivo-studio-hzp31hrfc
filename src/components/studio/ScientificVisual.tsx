@@ -1,7 +1,13 @@
 import { EdemaSimulation } from './EdemaSimulation'
 import type { EducationalObject } from '@/lib/presentations/document'
+import { EcgResourceCard, CardioResourceCard } from './InteractiveResourceCard'
 
-export function ScientificVisual({ object }: { object: EducationalObject }) {
+export function ScientificVisual({ object, onResourceStateChange }: { object: EducationalObject; onResourceStateChange?: (state: unknown) => void }) {
+  if (object.interactiveResource) {
+    return object.interactiveResource.kind === 'ecg'
+      ? <EcgResourceCard resource={object.interactiveResource} onSave={onResourceStateChange} />
+      : <CardioResourceCard resource={object.interactiveResource} onSave={onResourceStateChange} />
+  }
   if (object.kind === 'simulacao') return <EdemaSimulation key={object.id} objectId={object.id}/>
   if (object.kind === 'diagrama') {
     const nodes = object.visual?.type === 'flow' ? object.visual.nodes : object.content.split('→').map(s=>s.trim()).filter(Boolean)

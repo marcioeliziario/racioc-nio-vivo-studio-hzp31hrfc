@@ -2,6 +2,7 @@ import { strToU8, unzipSync, zipSync } from 'fflate'
 import type { PresentationDocument } from './document'
 import type { LibraryAsset, LibraryAssetKind, LibraryAssetMeta } from './library'
 import { hashAsset } from './library'
+import { validateInteractiveResource } from './interactiveResource'
 
 export const RVDECK_VERSION = 2 as const
 export const RVDECK_LEGACY_VERSION = 1 as const
@@ -77,6 +78,13 @@ const validateDocument = (document: PresentationDocument) => {
     for (const object of scene.objects) {
       if (!object.id || !object.kind || !object.reviewStatus || !Number.isInteger(object.revealAt) || object.revealAt < 0) {
         throw new Error('Objeto RVDeck inválido')
+      }
+    if (object.interactiveResource && !validateInteractiveResource(object.interactiveResource)) {
+        throw new Error(`Recurso interativo inválido no objeto ${object.id}`)
+      }
+      if (object.interactiveResource) {
+        const descriptorBytes = new TextEncoder().encode(JSON.stringify(object.interactiveResource)).byteLength
+        if (descriptorBytes > 64 * 1024) throw new Error(`Recurso interativo excede o limite no objeto ${object.id}`)
       }
     }
   }

@@ -7,8 +7,22 @@ export type ObjectKind = 'titulo' | 'texto' | 'pergunta' | 'quadro' | 'diagrama'
 
 export type ScientificVisualData = { type: 'edema' } | { type: 'flow'; nodes: string[] } | { type: 'curve'; xLabel: string; yLabel: string; series: { label: string; values: number[] }[] }
 
+export interface InteractiveResourceReference {
+  contract: 'rv.interactive-resource'
+  version: 1
+  kind: 'ecg' | 'cardio'
+  resourceId: string
+  title: string
+  aspect: '16:9' | '9:16'
+  state: unknown
+  staticFallback: { kind: 'message' | 'svg' | 'poster'; label: string; payload?: string }
+  educationalOnly: true
+  provenance: { source: 'synthetic' | 'licensed'; license?: string; reference?: string }
+}
+
 export interface EducationalObject {
   visual?: ScientificVisualData
+  interactiveResource?: InteractiveResourceReference
   assetId?: string
   assetSha256?: string
   assetCaption?: string
@@ -47,6 +61,37 @@ export interface PresentationDocument {
 
 export function visibleObjects(scene: PresentationScene, revealStep: number): EducationalObject[] {
   return scene.objects.filter((object) => object.revealAt <= Math.max(0, revealStep))
+}
+
+/** Cria o piloto clínico fictício com recursos interativos sintéticos v1. */
+export function createLabsPilotPresentation(): PresentationDocument {
+  return {
+    schemaVersion: 1,
+    id: 'rv-labs-pilot-v1',
+    title: 'RV Labs · Ritmos e ausculta',
+    course: 'Raciocínio Vivo · Demonstração dos laboratórios',
+    module: 'Piloto sintético · revisão clínica pendente',
+    reviewStatus: 'em_revisao',
+    scenes: [
+      { id: 'ecg-sinusal', title: 'Ritmo sinusal · ECG sintético', teacherNotes: 'Sinal gerado matematicamente para ensino; não interpretar como exame real.', objects: [
+        { id: 'ecg-sinusal-resource', kind: 'simulacao', title: 'Ritmo sinusal', content: 'Demonstração sintética educacional.', revealAt: 0, references: [], reviewStatus: 'em_revisao', interactiveResource: { contract: 'rv.interactive-resource', version: 1, kind: 'ecg', resourceId: 'pilot-ecg-sinus', title: 'Ritmo sinusal', aspect: '16:9', state: { rhythm: 'sinusal', heartRate: 72, prMs: 160, qrsMs: 90, qtMs: 380, axisDegrees: 45, amplitudeMv: 1, noiseMv: 0, speedMmPerSecond: 25, gainMmPerMv: 10, seed: 2701 }, staticFallback: { kind: 'message', label: 'Traçado sinusal sintético indisponível' }, educationalOnly: true, provenance: { source: 'synthetic' } } },
+        { id: 'ecg-exercise-sinus', kind: 'pergunta', title: 'Exercício', content: 'Identifique frequência, regularidade e relação entre ondas P e QRS. Resposta orientativa: ritmo sinusal didático, FC 72 bpm.', revealAt: 1, references: [], reviewStatus: 'em_revisao' },
+      ] },
+      { id: 'ecg-af', title: 'Fibrilação atrial · ECG sintético', teacherNotes: 'Morfologia e irregularidade são simplificadas e não diagnósticas.', objects: [
+        { id: 'ecg-af-resource', kind: 'simulacao', title: 'Fibrilação atrial', content: 'Sinal sintético educacional.', revealAt: 0, references: [], reviewStatus: 'em_revisao', interactiveResource: { contract: 'rv.interactive-resource', version: 1, kind: 'ecg', resourceId: 'pilot-ecg-af', title: 'Fibrilação atrial', aspect: '16:9', state: { rhythm: 'fibrilacao-atrial', heartRate: 104, prMs: 160, qrsMs: 90, qtMs: 380, axisDegrees: 45, amplitudeMv: 1, noiseMv: 0.02, speedMmPerSecond: 25, gainMmPerMv: 10, seed: 2702 }, staticFallback: { kind: 'message', label: 'Traçado de fibrilação sintética indisponível' }, educationalOnly: true, provenance: { source: 'synthetic' } } },
+      ] },
+      { id: 'ecg-av-block', title: 'Bloqueio AV · ECG sintético', teacherNotes: 'O catálogo combina padrões simplificados; subtipos requerem revisão clínica.', objects: [
+        { id: 'ecg-av-resource', kind: 'simulacao', title: 'Bloqueio AV de primeiro grau', content: 'Sinal sintético educacional; revisão clínica pendente.', revealAt: 0, references: [], reviewStatus: 'em_revisao', interactiveResource: { contract: 'rv.interactive-resource', version: 1, kind: 'ecg', resourceId: 'pilot-ecg-av', title: 'Bloqueio AV de primeiro grau', aspect: '16:9', state: { rhythm: 'bloqueio-av-1', heartRate: 68, prMs: 240, qrsMs: 90, qtMs: 380, axisDegrees: 45, amplitudeMv: 1, noiseMv: 0, speedMmPerSecond: 25, gainMmPerMv: 10, seed: 2703 }, staticFallback: { kind: 'message', label: 'Traçado de bloqueio AV sintético indisponível' }, educationalOnly: true, provenance: { source: 'synthetic' } } },
+      ] },
+      { id: 'cardio-normal', title: 'Ausculta normal · modelo sintético', teacherNotes: 'Ausculta matemática, sem áudio gravado ou equivalência acústica validada.', objects: [
+        { id: 'cardio-normal-resource', kind: 'simulacao', title: 'B1 e B2 sintéticos', content: 'Representação original matemática; não é gravação clínica.', revealAt: 0, references: [], reviewStatus: 'em_revisao', interactiveResource: { contract: 'rv.interactive-resource', version: 1, kind: 'cardio', resourceId: 'pilot-cardio-normal', title: 'Ausculta normal', aspect: '16:9', state: { heartRate: 72, focus: 'mitral', intensity: 0.7, sound: 'B1', seed: 2801 }, staticFallback: { kind: 'message', label: 'Representação de B1/B2 sintéticos indisponível' }, educationalOnly: true, provenance: { source: 'synthetic' } } },
+      ] },
+      { id: 'cardio-aortic', title: 'Estenose aórtica · modelo sintético', teacherNotes: 'Sopro matemático ilustrativo, sem gravação real ou fidelidade clínica declarada.', objects: [
+        { id: 'cardio-aortic-resource', kind: 'simulacao', title: 'Sopro sintético de EAo', content: 'Representação educacional; sem uso diagnóstico.', revealAt: 0, references: [], reviewStatus: 'em_revisao', interactiveResource: { contract: 'rv.interactive-resource', version: 1, kind: 'cardio', resourceId: 'pilot-cardio-ea', title: 'Sopro sintético de EAo', aspect: '16:9', state: { heartRate: 72, focus: 'aortico', intensity: 0.65, sound: 'sopro-ea', seed: 2802 }, staticFallback: { kind: 'message', label: 'Representação de sopro sintético indisponível' }, educationalOnly: true, provenance: { source: 'synthetic' } } },
+        { id: 'cardio-exercise', kind: 'pergunta', title: 'Exercício de ausculta', content: 'Descreva fase e foco apresentados. Revelar: representação matemática de sopro sistólico de estenose aórtica; não equivale a ausculta real.', revealAt: 1, references: [], reviewStatus: 'em_revisao' },
+      ] },
+    ],
+  }
 }
 
 /** Cria uma cópia independente para evitar que a edição altere o modelo piloto. */
