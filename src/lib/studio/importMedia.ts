@@ -111,6 +111,7 @@ export const importFile = async (
     return [await normalizeImage(file)]
   }
 
+  if (import.meta.env.MODE === 'desktop') throw new Error('PDF offline ainda não incluído neste piloto. Importe imagens ou uma apresentação RVDeck.')
   onProgress?.('Carregando leitor de PDF…')
   const pdfjs = await loadPdfJs()
   const buffer = await file.arrayBuffer()
