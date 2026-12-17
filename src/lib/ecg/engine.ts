@@ -2,8 +2,8 @@
 export const SAMPLE_RATE = 500
 export const SESSION_SECONDS = 180
 export const RHYTHMS = [
-  { id: 'sinus', label: 'Ritmo sinusal', bpm: 75, min: 60, max: 100, clue: 'Compare ondas P, regularidade e relação P-QRS.' },
-  { id: 'brady', label: 'Bradicardia sinusal', bpm: 45, min: 30, max: 59, clue: 'Observe o espaçamento entre complexos com padrão sinusal.' },
+  { id: 'sinus', label: 'Ritmo sinusal', bpm: 75, min: 50, max: 100, clue: 'Compare ondas P, regularidade e relação P-QRS.' },
+  { id: 'brady', label: 'Bradicardia sinusal', bpm: 45, min: 30, max: 49, clue: 'Observe o espaçamento entre complexos com padrão sinusal.' },
   { id: 'tachy', label: 'Taquicardia sinusal', bpm: 125, min: 101, max: 170, clue: 'Procure ondas P e relação P-QRS em um ritmo rápido.' },
   { id: 'sinus-arrhythmia', label: 'Arritmia sinusal', bpm: 75, min: 55, max: 95, clue: 'Compare a variação cíclica dos intervalos RR, com ondas P.' },
   { id: 'af', label: 'Fibrilação atrial', bpm: 105, min: 45, max: 155, clue: 'Procure ausência de ondas P organizadas e irregularidade dos RR.' },
