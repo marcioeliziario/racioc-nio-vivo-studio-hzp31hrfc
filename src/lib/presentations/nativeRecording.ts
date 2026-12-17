@@ -67,7 +67,7 @@ function curve(ctx:CanvasRenderingContext2D,visual:Extract<NonNullable<FrameObje
   const colors=['#527866','#B47B65','#406A92','#8569A0','#AD9260','#434343']
   visual.series.forEach((s,i)=>{
     ctx.strokeStyle=colors[i%colors.length];ctx.lineWidth=2.5;ctx.beginPath()
-    s.values.forEach((v,j)=>{const px=left+(right-left)*j/(s.values.length-1),py=bottom-(bottom-top)*v/100;j?ctx.lineTo(px,py):ctx.moveTo(px,py)})
+    s.values.forEach((v,j)=>{const px=left+(right-left)*j/(s.values.length-1),py=bottom-(bottom-top)*v/100;if(j)ctx.lineTo(px,py);else ctx.moveTo(px,py)})
     ctx.stroke()
   })
   ctx.save();ctx.translate(x+2,(top+bottom)/2);ctx.rotate(-Math.PI/2);ctx.font=font(11);ctx.textAlign='center';ctx.textBaseline='top';ctx.fillStyle=INK

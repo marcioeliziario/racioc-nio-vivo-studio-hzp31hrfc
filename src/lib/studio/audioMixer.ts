@@ -28,7 +28,7 @@ export function createAudioMixer(ctx:AudioContext,options:AudioMixerOptions) {
   }
   const stopClip=()=>{
     ++generation
-    if(source){const old=source;source=null;old.onended=null;try{old.stop()}catch{};old.disconnect()}
+    if(source){const old=source;source=null;old.onended=null;try{old.stop()}catch{/* dispositivo indisponível ou já encerrado */};old.disconnect()}
   }
   apply()
   return {

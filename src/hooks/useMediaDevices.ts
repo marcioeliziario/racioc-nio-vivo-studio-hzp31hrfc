@@ -41,7 +41,7 @@ export const useMediaDevices=()=>{
   const lifecycle=useRef({camera:0,microphone:0,screen:0}),mounted=useRef(true)
   const meter=useRef<{ctx:AudioContext;raf:number}|null>(null)
   const refreshDevices=useCallback(async()=>{
-    try{const devices=await navigator.mediaDevices?.enumerateDevices();if(!mounted.current||!devices)return;setCameras(devices.filter(d=>d.kind==='videoinput'));setMicrophones(devices.filter(d=>d.kind==='audioinput'))}catch{}
+    try{const devices=await navigator.mediaDevices?.enumerateDevices();if(!mounted.current||!devices)return;setCameras(devices.filter(d=>d.kind==='videoinput'));setMicrophones(devices.filter(d=>d.kind==='audioinput'))}catch{/* dispositivo indisponível ou já encerrado */}
   },[])
   const stopMeter=useCallback(()=>{
     if(meter.current){cancelAnimationFrame(meter.current.raf);void meter.current.ctx.close().catch(()=>{});meter.current=null}
@@ -57,7 +57,7 @@ export const useMediaDevices=()=>{
       void ctx.resume().catch(()=>{})
       const tick=()=>{if(meter.current!==slot)return;analyser.getFloatTimeDomainData(data);const value=measureAudio(data);if(mounted.current)setStatus(p=>Math.abs(p.audioLevel-value.audioLevel)>2||p.clipping!==value.clipping?{...p,...value}:p);slot.raf=requestAnimationFrame(tick)}
       slot.raf=requestAnimationFrame(tick)
-    }catch{}
+    }catch{/* dispositivo indisponível ou já encerrado */}
   },[stopMeter])
   const acquire=useCallback(async(kind:'camera'|'microphone'|'screen',constraints:MediaStreamConstraints)=>{
     const ref=kind==='camera'?cameraStreamRef:kind==='microphone'?microphoneStreamRef:screenStreamRef
