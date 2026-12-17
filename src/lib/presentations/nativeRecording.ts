@@ -4,6 +4,8 @@ import { getSlideLayout } from './slideLayout'
 import type { PresentationDocument } from './document'
 import type { LibraryAsset } from './library'
 import { createNativePlayback, isTissueObject, restingTissue, type PlaybackPaint, type TissueState } from './nativePlayback'
+import { generateEcg, normalizeEcgParameters } from '@/lib/ecg/ecgEngine'
+import { normalizeCardioParameters, sampleCardioSignal } from '@/lib/cardio/cardioEngine'
 
 export const MAX_NATIVE_FRAMES = 40
 type FrameObject = RecordingFrame['objects'][number]
@@ -108,6 +110,22 @@ function edema(ctx:CanvasRenderingContext2D,state:TissueState,depth:number,x:num
   text(ctx,label,x,y+170*scale,w,12,true)
   text(ctx,disclaimer,x,y+170*scale+labelH,w,11)
 }
+function interactiveResource(ctx:CanvasRenderingContext2D,object:FrameObject,x:number,y:number,w:number,h:number) {
+  const resource=object.interactiveResource
+  if(!resource) return false
+  ctx.save();ctx.fillStyle='#F4EFE5';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#c4cfc7';ctx.strokeRect(x,y,w,h)
+  ctx.fillStyle='#344E43';ctx.font='600 18px Arial, sans-serif';ctx.fillText(object.title||resource.title,x+12,y+24)
+  ctx.font='600 10px Arial, sans-serif';ctx.fillText(resource.kind==='ecg'?'ECG SINTÉTICO':'AUSCULTA SINTÉTICA',x+w-115,y+24)
+  ctx.strokeStyle='#eadbd1';ctx.lineWidth=1
+  for(let gx=x;gx<x+w;gx+=12){ctx.beginPath();ctx.moveTo(gx,y+34);ctx.lineTo(gx,y+h-12);ctx.stroke()}
+  for(let gy=y+36;gy<y+h-12;gy+=12){ctx.beginPath();ctx.moveTo(x+8,gy);ctx.lineTo(x+w-8,gy);ctx.stroke()}
+  const state=resource.state as Record<string,unknown>
+  ctx.strokeStyle='#344E43';ctx.lineWidth=2;ctx.beginPath()
+  const values=resource.kind==='ecg' ? generateEcg(normalizeEcgParameters(state as never),4).signals.II : Array.from({length:500},(_,index)=>sampleCardioSignal(index/500*2,normalizeCardioParameters(state as never)))
+  values.filter((_,index)=>index%Math.max(1,Math.floor(values.length/500))===0).forEach((value,index,visible)=>{const px=x+8+(w-16)*index/Math.max(1,visible.length-1);const py=y+42+(h-62)*(0.5-Math.max(-1,Math.min(1,value))*0.34);if(index===0)ctx.moveTo(px,py);else ctx.lineTo(px,py)})
+  ctx.stroke();ctx.fillStyle='#344E43';ctx.font='400 10px Arial, sans-serif';ctx.fillText('Sinal sintético educacional; não diagnóstico.',x+12,y+h-10);ctx.restore();return true
+}
+
 function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<string,HTMLImageElement>,audio:Map<string,Blob>,paint?:PlaybackPaint) {
   ctx.fillStyle='#F4EFE5';ctx.fillRect(0,0,W,H)
   if(text(ctx,frame.title,32,24,W-64,32,true,false)>76)throw Error('Título excede a altura do quadro.')
@@ -123,6 +141,9 @@ function drawFrame(ctx:CanvasRenderingContext2D,frame:NativeFrame,images:Map<str
     }
     try {
     ctx.fillStyle='#FFFFFF';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#d8e0d8';ctx.strokeRect(x,y,w,h)
+    if(object.interactiveResource){
+      if(interactiveResource(ctx,object, x,y,w,h)) { if(transformed)ctx.restore(); continue }
+    }
     const px=x+12,pw=w-24,py=y+12,ph=h-24
     if(pw<20||ph<20)throw Error('Área do objeto muito pequena.')
     const titleH=text(ctx,object.title,px,py,pw,18,true,false)
