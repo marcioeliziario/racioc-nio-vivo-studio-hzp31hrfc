@@ -10,6 +10,7 @@ const navItems = [
   { to: '/biblioteca', label: 'Biblioteca', icon: LayoutGrid },
   { to: '/apresentacoes', label: 'Apresentações', icon: FilmIcon },
   { to: '/laboratorio/ecg', label: 'RV ECG Lab', icon: Activity },
+  { to: '/laboratorio/cardio', label: 'RV CardioLab', icon: Activity },
   { to: '/configuracoes', label: 'Identidade visual', icon: Settings },
   { to: '/controle-apresentacao', label: 'Controle de slides', icon: Smartphone },
 ]
