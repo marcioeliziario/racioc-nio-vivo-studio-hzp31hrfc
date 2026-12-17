@@ -57,6 +57,8 @@ import {
   studioService,
 } from '@/services/studio'
 import { formatBytes, formatDuration, defaultPrompt, pickMimeType } from '@/lib/studio/presets'
+import { BUILT_IN_SCENES } from '@/lib/studio/builtinScenes'
+import { recordingOutputs, type RecordingOutputMode } from '@/lib/studio/recordingOutputs'
 import type {
   AspectKey,
   FrameConfig,
@@ -64,6 +66,7 @@ import type {
   SceneLayerName,
   StudioProject,
   StudioSettings,
+  StudioConfig,
   StudioSlide,
 } from '@/types/studio'
 import { describeAuthError } from '@/lib/studio/authErrors'
@@ -81,6 +84,7 @@ import {
   shouldBlockNavigation,
 } from '@/lib/studio/recordingFlow'
 import { shouldFailPersist } from '@/lib/studio/devFaults'
+import { readLocalProjectConfig, writeLocalProjectConfig } from '@/lib/studio/sceneEditor'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
@@ -107,6 +111,11 @@ const Estudio = () => {
   const [logoImg, setLogoImg] = useState<HTMLImageElement | null>(null)
   const [mediaTick, setMediaTick] = useState(0)
   const [selectedLayer, setSelectedLayer] = useState<SceneLayerName | null>(null)
+  const [outputMode, setOutputMode] = useState<RecordingOutputMode>('both')
+  const [focusMode, setFocusMode] = useState(false)
+  const [starting, setStarting] = useState(false)
+  const startLockRef = useRef(false)
+  const requestedOutputsRef = useRef<AspectKey[]>(recordingOutputs('both'))
 
   const canvasRefs = useRef<Partial<Record<AspectKey, HTMLCanvasElement | null>>>({})
   const fileInputRef = useRef<HTMLInputElement | null>(null)
@@ -201,7 +210,15 @@ const Estudio = () => {
       setProject(proj)
       setSlides(list)
       setSettings(cfg)
-      setConfig(mergeConfig(proj.config))
+      const persistedConfig = mergeConfig(proj.config)
+      const localConfig = readLocalProjectConfig<StudioConfig>(proj.owner, projectId)
+      setConfig(
+        mergeConfig({
+          ...persistedConfig,
+          ...(localConfig ?? {}),
+          frames: { ...persistedConfig.frames, ...(localConfig?.frames ?? {}) },
+        }),
+      )
       setPromptText(proj.prompt_text || '')
       const prefs = (
         proj.config as { prompt?: { fontSize?: number; speed?: number; mirrored?: boolean } }
@@ -267,6 +284,7 @@ const Estudio = () => {
 
   const updateConfig = (next: typeof config) => {
     setConfig(next)
+    if (project) writeLocalProjectConfig(project.owner, project.id, next)
     persist({ config: next })
   }
 
@@ -358,6 +376,10 @@ const Estudio = () => {
   }
 
   const startRecording = async () => {
+    if (startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
+    startLockRef.current = true
+    setStarting(true)
+    requestedOutputsRef.current = recordingOutputs(outputMode)
     setRecoveryClosed(false)
     setRecoveryAvailable(false)
     retryableRef.current = []
@@ -365,9 +387,11 @@ const Estudio = () => {
     unrecoverableCountRef.current = 0
     savedResultsRef.current = []
     if (!media.cameraStreamRef.current) {
-      const stream = await media.requestCamera({ video: true, audio: true })
+      const stream = await media.requestCamera({ video: true, audio: true }).catch(() => null)
       if (!stream) {
         toast.error('Autorize o acesso à câmera e ao microfone para gravar.')
+        startLockRef.current = false
+        setStarting(false)
         return
       }
       // dá um frame para o vídeo começar a produzir imagem
@@ -383,12 +407,15 @@ const Estudio = () => {
   }
 
   const beginRecording = () => {
+    if (!startLockRef.current) return
     setCountdown(null)
+    setStarting(false)
+    startLockRef.current = false
     const audio = media.buildRecordingAudioTrack()
     if (!audio) toast.warning('Gravando sem áudio: nenhum microfone ativo.')
     setGuardBypass(false)
     dispatchFinalization({ type: 'START' })
-    const started = recorder.start(['16:9', '9:16'], audio)
+    const started = recorder.start(requestedOutputsRef.current, audio)
     if (!started) {
       // nenhum gravador iniciou: volta ao repouso e libera a navegação
       dispatchFinalization({ type: 'RESET' })
@@ -411,7 +438,7 @@ const Estudio = () => {
   }, [countdown])
 
   const captureThumbnail = async () => {
-    const canvas = canvasRefs.current['16:9']
+    const canvas = canvasRefs.current[requestedOutputsRef.current[0] ?? '16:9']
     if (!canvas) return null
     return new Promise<Blob | null>((resolve) => {
       canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.8)
@@ -479,7 +506,7 @@ const Estudio = () => {
     try {
       const outcome = await runFinalization(
         {
-          aspects: ['16:9', '9:16'],
+          aspects: requestedOutputsRef.current,
           // P-6.2: captura TODOS os resultados com blob (inclusive os de
           // formatos que falharam só no storage) para o recovery
           stopRecorders: async () => {
@@ -635,6 +662,12 @@ const Estudio = () => {
     }
   }
 
+  const goToSlide = (index: number) => {
+    if (index < 0 || index >= slides.length) return
+    setSlideIndex(index)
+    annotations.setActiveSlide(index)
+  }
+
   if (loading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center">
@@ -646,6 +679,7 @@ const Estudio = () => {
   }
 
   const recording = recorder.status === 'recording' || recorder.status === 'paused'
+  const locked = starting || countdown !== null || recording || busy || blockActive || recorder.status === 'processing'
 
   return (
     <div className="mx-auto w-full max-w-[1600px] px-4 py-5">
@@ -711,7 +745,7 @@ const Estudio = () => {
           </span>
           <Select
             value={activeAspect}
-            onValueChange={(value) => updateConfig({ ...config, activeAspect: value as AspectKey })}
+            onValueChange={(value) => { if (!recording) updateConfig({ ...config, activeAspect: value as AspectKey }) }}
           >
             <SelectTrigger className="h-8 w-[132px] text-xs">
               <SelectValue />
@@ -733,7 +767,27 @@ const Estudio = () => {
         </div>
       </div>
 
-      <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-white p-3">
+        <div>
+          <p className="text-sm font-semibold text-[#344E43]">Estúdio de gravação</p>
+          <p className="text-xs text-muted-foreground">Escolha a saída e prepare a composição da aula.</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="rv-output-mode" className="text-xs">Arquivos de saída</Label>
+          <Select value={outputMode} disabled={locked} onValueChange={(v) => setOutputMode(v as RecordingOutputMode)}>
+            <SelectTrigger id="rv-output-mode" className="h-9 w-48 text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="both">Horizontal + vertical</SelectItem>
+              <SelectItem value="horizontal">Somente horizontal</SelectItem>
+              <SelectItem value="vertical">Somente vertical</SelectItem>
+            </SelectContent>
+          </Select>
+          <Button variant={focusMode ? 'default' : 'outline'} size="sm" aria-pressed={focusMode} onClick={() => setFocusMode(v => !v)}>
+            {focusMode ? 'Voltar à edição' : 'Modo gravação'}
+          </Button>
+        </div>
+      </div>
+      <div className={`mt-4 grid gap-4 ${focusMode ? 'grid-cols-1' : 'xl:grid-cols-[minmax(0,1fr)_380px]'}`}>
         <div className="space-y-3">
           {/* Barra de mídia e gravação */}
           <div className="rv-card flex flex-wrap items-center gap-2 p-3">
@@ -775,9 +829,9 @@ const Estudio = () => {
                 size="sm"
                 className="gap-2 bg-[#B8892F] text-white hover:bg-[#a67a27]"
                 onClick={startRecording}
-                disabled={busy}
+                disabled={locked}
               >
-                <CircleDot className="h-4 w-4" /> Gravar
+                <CircleDot className="h-4 w-4" /> {starting ? 'Preparando…' : 'Gravar'}
               </Button>
             ) : (
               <>
@@ -822,7 +876,7 @@ const Estudio = () => {
               </span>
               <span className="text-muted-foreground">
                 {recorder.status === 'recording'
-                  ? 'gravando 16:9 + 9:16'
+                  ? `gravando ${requestedOutputsRef.current.join(' + ')}`
                   : recorder.status === 'paused'
                     ? 'pausado'
                     : 'pronto para gravar'}
@@ -863,7 +917,10 @@ const Estudio = () => {
 
           {countdown !== null ? (
             <div className="rounded-lg border border-brand-gold/50 bg-brand-gold/10 px-4 py-2 text-sm font-medium text-foreground">
-              Gravando em {countdown}…
+              <div className="flex items-center justify-between gap-2">
+                <span>Gravando em {countdown}…</span>
+                <Button size="sm" variant="outline" onClick={() => { startLockRef.current = false; setStarting(false); setCountdown(null) }}>Cancelar</Button>
+              </div>
             </div>
           ) : null}
           {media.status.error ? (
@@ -872,21 +929,22 @@ const Estudio = () => {
             </div>
           ) : null}
 
-          {/* Palco duplo */}
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]">
+          {/* Os dois canvases continuam montados: mudar a interface não interrompe a captura. */}
+          <div className={`grid gap-3 ${focusMode && outputMode === 'vertical' ? 'lg:grid-cols-[minmax(0,1fr)_minmax(0,1.62fr)]' : 'lg:grid-cols-[minmax(0,1.62fr)_minmax(0,1fr)]'}`}>
             <StageFrame
               aspect="16:9"
               frame={config.frames['16:9']}
               quality={config.quality}
               sources={sources}
               active={activeAspect === '16:9'}
-              onActivate={() => updateConfig({ ...config, activeAspect: '16:9' })}
-              onFrameChange={(patch) =>
+              onActivate={() => { if (!recording) updateConfig({ ...config, activeAspect: '16:9' }) }}
+              onFrameChange={(patch) => {
+                if (recording) return
                 updateConfig({
                   ...config,
                   frames: { ...config.frames, '16:9': { ...config.frames['16:9'], ...patch } },
                 })
-              }
+              }}
               strokes={annotations.strokes}
               slideIndex={slideIndex}
               annotationTool={annotations.tool}
@@ -901,6 +959,7 @@ const Estudio = () => {
               dragEnabled={!annotations.tool}
               selectedLayer={activeAspect === '16:9' ? selectedLayer : null}
               onSelectLayer={setSelectedLayer}
+              editingLocked={recording}
               canvasRef={(node) => {
                 canvasRefs.current['16:9'] = node
               }}
@@ -914,13 +973,14 @@ const Estudio = () => {
               quality={config.quality}
               sources={sources}
               active={activeAspect === '9:16'}
-              onActivate={() => updateConfig({ ...config, activeAspect: '9:16' })}
-              onFrameChange={(patch) =>
+              onActivate={() => { if (!recording) updateConfig({ ...config, activeAspect: '9:16' }) }}
+              onFrameChange={(patch) => {
+                if (recording) return
                 updateConfig({
                   ...config,
                   frames: { ...config.frames, '9:16': { ...config.frames['9:16'], ...patch } },
                 })
-              }
+              }}
               strokes={annotations.strokes}
               slideIndex={slideIndex}
               annotationTool={annotations.tool}
@@ -935,6 +995,7 @@ const Estudio = () => {
               dragEnabled={!annotations.tool}
               selectedLayer={activeAspect === '9:16' ? selectedLayer : null}
               onSelectLayer={setSelectedLayer}
+              editingLocked={recording}
               canvasRef={(node) => {
                 canvasRefs.current['9:16'] = node
               }}
@@ -944,6 +1005,22 @@ const Estudio = () => {
             />
           </div>
 
+          {/* Controles de aula acessíveis sem abrir o editor de cenas. */}
+          <section className="rv-card space-y-3 p-3" aria-label="Controles rápidos de aula">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" disabled={slideIndex <= 0} onClick={() => goToSlide(slideIndex - 1)}>Anterior</Button>
+                <span className="text-xs tabular-nums text-muted-foreground">{slides.length ? `${slideIndex + 1} / ${slides.length}` : 'Sem slides'}</span>
+                <Button variant="outline" size="sm" disabled={slideIndex >= slides.length - 1} onClick={() => goToSlide(slideIndex + 1)}>Próximo</Button>
+              </div>
+              <span className="text-xs text-muted-foreground">Aplicar composição nos dois quadros</span>
+            </div>
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+              {BUILT_IN_SCENES.map((preset) => (
+                <Button key={preset.name} variant="outline" className="h-auto min-h-11 whitespace-normal text-xs" onClick={() => { applyFrames(structuredClone(preset.frames)); setSelectedLayer(null) }}>{preset.name}</Button>
+              ))}
+            </div>
+          </section>
           {/* Anotações */}
           <div className="rv-card flex flex-wrap items-center gap-2 p-2.5">
             <span className="rv-label ml-1 mr-1">Anotações</span>
@@ -1002,7 +1079,7 @@ const Estudio = () => {
             <div className="rv-card p-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-display text-sm font-semibold">
-                  {results.length === 2 ? 'Gravação pronta' : 'Gravação concluída parcialmente'}
+                  {finalization.failed.length === 0 ? 'Gravação pronta' : 'Gravação concluída parcialmente'}
                 </h2>
                 <Button size="sm" className="gap-2" onClick={downloadAll}>
                   <Download className="h-4 w-4" />{' '}
@@ -1277,6 +1354,7 @@ const Estudio = () => {
                   onFrameChange={patchFrame}
                   onApplyFrames={applyFrames}
                   logoAvailable={Boolean(logoImg)}
+                  isRecording={recording}
                 />
               </TabsContent>
 
@@ -1393,6 +1471,7 @@ const Estudio = () => {
                   <Label className="text-[11px]">Qualidade</Label>
                   <Select
                     value={config.quality}
+                    disabled={locked}
                     onValueChange={(value) =>
                       updateConfig({ ...config, quality: value as 'fhd' | 'hd' })
                     }
@@ -1410,6 +1489,7 @@ const Estudio = () => {
                   <Label className="text-[11px]">Contagem regressiva</Label>
                   <Select
                     value={String(config.countdown)}
+                    disabled={locked}
                     onValueChange={(value) =>
                       updateConfig({ ...config, countdown: Number(value) as 0 | 3 | 5 })
                     }
@@ -1440,7 +1520,7 @@ const Estudio = () => {
                     neste navegador.
                   </p>
                   <p className="mt-1">
-                    Ambos os formatos gravam simultaneamente. Máximo recomendado: 30 min por tomada.
+                    Apenas as saídas selecionadas são gravadas. Máximo recomendado: 30 min por tomada.
                   </p>
                 </div>
               </TabsContent>

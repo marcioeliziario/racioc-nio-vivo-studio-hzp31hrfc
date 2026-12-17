@@ -114,6 +114,8 @@ export default function Apresentacoes() {
   const projection = useRef<Window | null>(null)
   const [projectionError, setProjectionError] = useState('')
   const [showNotes,setShowNotes] = useState(false)
+  const [elapsed,setElapsed]=useState(0)
+  useEffect(()=>{if(!presenting)return;const start=Date.now();setElapsed(0);const timer=window.setInterval(()=>setElapsed(Math.floor((Date.now()-start)/1000)),1000);return()=>window.clearInterval(timer)},[presenting])
   const [step, setStep] = useState(0)
   const [error, setError] = useState('')
   const [codeDraft, setCodeDraft] = useState('')
@@ -200,7 +202,17 @@ export default function Apresentacoes() {
     try{
       w.document.title='Raciocínio Vivo | Projeção'
       w.document.body.style.cssText='margin:0;background:#202b26;color:#344E43;padding:0;overflow:hidden;font:16px system-ui'
-      document.querySelectorAll('style,link[rel="stylesheet"]').forEach(el=>w.document.head.appendChild(el.cloneNode(true)))
+      w.document.documentElement.lang=document.documentElement.lang || 'pt-BR'
+      w.document.documentElement.className=document.documentElement.className
+      // Resolve stylesheet URLs against the host rather than the blank popup.
+      const base=w.document.createElement('base');base.href=document.baseURI;w.document.head.appendChild(base)
+      document.querySelectorAll('style,link[rel="stylesheet"]').forEach(el=>{
+        if(el instanceof HTMLLinkElement){
+          const link=w.document.createElement('link');link.rel='stylesheet';link.href=el.href;link.media=el.media
+          link.addEventListener('error',()=>setProjectionError('A projeção não conseguiu carregar os estilos. Feche a janela e tente novamente.'),{once:true})
+          w.document.head.appendChild(link)
+        }else{const style=w.document.createElement('style');style.textContent=el.textContent;w.document.head.appendChild(style)}
+      })
       const root=w.document.createElement('main');root.id='rv-projection';root.style.cssText='width:100vw;height:100dvh';w.document.body.replaceChildren(root)
       setProjectionRoot(root)
       w.addEventListener('pagehide',()=>{if(projection.current===w){projection.current=null;setProjectionRoot(null)}},{once:true})
@@ -236,7 +248,7 @@ const addDoc = (pilot = false) => { const d = pilot ? { ...createPilotPresentati
   if (presenting && presenterScene) return (
     <div className="min-h-screen bg-[#344E43] p-3 text-white sm:p-6">
       <div className="mx-auto max-w-5xl">
-        <p className="mb-2 text-sm" hidden={immersive}>Material demonstrativo em revisão · {doc.title}</p>
+        <div hidden={immersive} className="mb-3 rounded border border-white/30 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-sm">{doc.title} · Modo professor</p><span aria-label="Tempo de apresentação" className="font-mono tabular-nums">{String(Math.floor(elapsed/3600)).padStart(2,'0')}:{String(Math.floor(elapsed/60)%60).padStart(2,'0')}:{String(elapsed%60).padStart(2,'0')}</span></div><p className="mt-1 text-xs">{projectionRoot?'Projeção aberta em outra janela':'Projeção não aberta'}</p></div>
         <p aria-live="polite" className="mb-2 text-xs" hidden={immersive}>Cena {presenterState.sceneIndex + 1}/{doc.scenes.length} · Etapa {presenterState.revealStep}</p>
         <EdemaControlContext.Provider value={{ states: experienceStates, update: updateExperience, publicView: false }}>
           <div className={immersive?'hidden':'mb-3 flex flex-wrap gap-2'} aria-label="Formato da visualização">
@@ -276,7 +288,8 @@ const addDoc = (pilot = false) => { const d = pilot ? { ...createPilotPresentati
           </div>
           <div className="mt-3 flex flex-wrap gap-2"><button className={button} onClick={()=>setMapping(structuredClone(defaultPresenterMapping))}>Restaurar padrão</button><button className={button} onClick={()=>{setShowSetup(false);stageArea.current?.focus({preventScroll:true})}}>Concluir teste</button></div>
         </section>}
-        {showNotes && !immersive && <aside className="whitespace-pre-wrap rounded border border-white/30 p-3">{presenterScene.teacherNotes || 'Sem notas.'}</aside>}
+        {!immersive && !studyMode && <div className="grid gap-3 md:grid-cols-2"><aside className="rounded border border-white/30 p-3"><h2 className="mb-2 font-semibold">Próximo slide</h2>{doc.scenes[presenterState.sceneIndex+1]?<><p className="mb-2 text-sm">{doc.scenes[presenterState.sceneIndex+1].title}</p><SlideCanvas scene={doc.scenes[presenterState.sceneIndex+1]} revealStep={0} ownerId={user?.id??'local'} renderVisual={()=>null} publicView/></>:<p>Fim da apresentação.</p>}</aside>{showNotes && <aside className="whitespace-pre-wrap rounded border border-white/30 p-3"><h2 className="mb-2 font-semibold">Notas privadas do professor</h2>{presenterScene.teacherNotes || 'Sem notas.'}</aside>}</div>}
+        {!immersive && studyMode && showNotes && <div className="my-4"><aside className="whitespace-pre-wrap rounded border border-white/30 p-3"><h2 className="mb-2 font-semibold">Notas privadas do professor</h2>{presenterScene.teacherNotes || 'Sem notas.'}</aside></div>}
       </div>
     </div>
   )
