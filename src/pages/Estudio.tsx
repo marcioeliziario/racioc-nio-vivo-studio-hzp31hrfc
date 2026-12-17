@@ -83,13 +83,38 @@ import {
   shouldBlockNavigation,
 } from '@/lib/studio/recordingFlow'
 import { shouldFailPersist } from '@/lib/studio/devFaults'
+import { useStudioAuth } from '@/context/StudioAuth'
+import { loadDocuments, presentationsKey } from '@/lib/presentations/storage'
+import { createLibrary } from '@/lib/presentations/library'
+import { prepareNativeRecording, type NativeRecordingDeck } from '@/lib/presentations/nativeRecording'
 
 const Estudio = () => {
   const { projectId = '' } = useParams()
   const navigate = useNavigate()
+  const { user } = useStudioAuth()
+  const [nativeSource, setNativeSource] = useState<{ deck: NativeRecordingDeck; owner: string; project: string } | null>(null)
+  const nativeDeck = nativeSource && nativeSource.owner === user?.id && nativeSource.project === projectId ? nativeSource.deck : null
+  const [nativeLoading, setNativeLoading] = useState(false)
+  const [nativeProgress, setNativeProgress] = useState('')
+  const [nativeId, setNativeId] = useState('')
+  const [nativeError, setNativeError] = useState('')
+  const nativeGeneration = useRef(0)
+  const nativeBusy = useRef(false)
+  const nativeCurrent = useRef<NativeRecordingDeck | null>(null)
+  const authoring = useMemo(() => loadDocuments(presentationsKey(user?.id)), [user?.id])
+  useEffect(() => {
+    ++nativeGeneration.current
+    nativeBusy.current = false
+    setNativeSource(null); setNativeLoading(false); setNativeId(''); setNativeError('')
+    return () => {
+      ++nativeGeneration.current
+      nativeCurrent.current?.dispose()
+      nativeCurrent.current = null
+    }
+  }, [user?.id, projectId])
 
   const [project, setProject] = useState<StudioProject | null>(null)
-  const [slides, setSlides] = useState<StudioSlide[]>([])
+  const [storedSlides, setSlides] = useState<StudioSlide[]>([])
   const [settings, setSettings] = useState<StudioSettings | null>(null)
   const [config, setConfig] = useState(() => mergeConfig(null))
   const [promptText, setPromptText] = useState('')
@@ -174,6 +199,10 @@ const Estudio = () => {
     navigate(to)
   }
 
+  const slides = useMemo<StudioSlide[]>(() => nativeDeck ? nativeDeck.frames.map((frame, position) => ({
+    id: 'native-' + position, project: projectId, owner: user?.id ?? '', position, title: frame.title,
+    notes: '', kind: 'imagem', created: '', updated: '',
+  })) : storedSlides, [nativeDeck, storedSlides, projectId, user?.id])
   const activeAspect = config.activeAspect
   const frame: FrameConfig = config.frames[activeAspect]
   const activeSlide = slides[slideIndex] ?? null
@@ -235,7 +264,7 @@ const Estudio = () => {
   // Pré-carrega as imagens dos slides para desenhar no canvas
   useEffect(() => {
     const next: Record<string, HTMLImageElement> = {}
-    slides.forEach((slide) => {
+    storedSlides.forEach((slide) => {
       const url = slideImageUrl(slide)
       if (!url) return
       const img = new Image()
@@ -244,7 +273,7 @@ const Estudio = () => {
       next[slide.id] = img
     })
     setImages(next)
-  }, [slides])
+  }, [storedSlides])
 
   useEffect(() => {
     if (!settings?.logo) {
@@ -296,7 +325,7 @@ const Estudio = () => {
     () => ({
       camera: media.cameraVideoRef.current,
       screen: media.screenVideoRef.current,
-      slideImage: activeSlide ? (images[activeSlide.id] ?? null) : null,
+      slideImage: nativeDeck ? (nativeDeck.frames[slideIndex]?.image ?? null) : activeSlide ? (images[activeSlide.id] ?? null) : null,
       slide:
         useScreen && media.status.screen === 'granted'
           ? ({ ...activeSlide, kind: 'tela' } as StudioSlide)
@@ -305,6 +334,8 @@ const Estudio = () => {
     [
       activeSlide,
       images,
+      nativeDeck,
+      slideIndex,
       media.cameraVideoRef,
       media.screenVideoRef,
       media.status.screen,
@@ -313,7 +344,7 @@ const Estudio = () => {
   )
 
   const handleImport = async (files: FileList | null) => {
-    if (!files?.length) return
+    if (!files?.length || nativeDeck || nativeBusy.current) return
     setImporting(true)
     try {
       let position = slides.length
@@ -365,7 +396,7 @@ const Estudio = () => {
   }
 
   const startRecording = async () => {
-    if (startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
+    if (nativeBusy.current || importing || startLockRef.current || busy || blockActive || recorder.status !== 'idle') return
     startLockRef.current = true
     setStarting(true)
     requestedOutputsRef.current = recordingOutputs(outputMode)
@@ -522,7 +553,8 @@ const Estudio = () => {
 
       const allSaved = outcome.failed.length === 0
       if (allSaved) {
-        const thumb = await captureThumbnail()
+        // Native authored presentation frames must never be uploaded as a project thumbnail.
+        const thumb = nativeDeck ? null : await captureThumbnail()
         if (thumb && project) {
           const form = new FormData()
           form.append('thumbnail', thumb, 'capa.jpg')
@@ -651,6 +683,35 @@ const Estudio = () => {
     }
   }
 
+  const loadNative = async () => {
+    if (nativeBusy.current || importing || starting || countdown !== null || blockActive || busy || recorder.status !== 'idle') return
+    if (annotations.strokes.length) { setNativeError('Limpe as anotações atuais antes de trocar a fonte de slides.'); return }
+    const document = authoring.docs.find(d => d.id === nativeId)
+    if (!document || !user?.id) return
+    const generation = nativeGeneration.current
+    nativeBusy.current = true
+    setNativeLoading(true); setNativeError(''); setNativeProgress('Validando apresentação…')
+    try {
+      const library = createLibrary()
+      const candidate = await prepareNativeRecording(document, id => library.get(user.id, id), (done,total) => {
+        if (generation === nativeGeneration.current) setNativeProgress(`Preparando ${done}/${total} quadros…`)
+      })
+      if (generation !== nativeGeneration.current) {candidate.dispose(); return}
+      nativeCurrent.current?.dispose()
+      nativeCurrent.current = candidate
+      setNativeSource({deck:candidate,owner:user.id,project:projectId}); setUseScreen(false); setSlideIndex(0); annotations.setActiveSlide(0)
+    } catch(error) {
+      if(generation === nativeGeneration.current) setNativeError((error as Error).message || 'Não foi possível preparar a apresentação.')
+    } finally {
+      if(generation === nativeGeneration.current){nativeBusy.current=false;setNativeLoading(false);setNativeProgress('')}
+    }
+  }
+  const restoreStored = () => {
+    if (nativeBusy.current || starting || countdown !== null || blockActive || busy || recorder.status !== 'idle') return
+    if (annotations.strokes.length) {setNativeError('Limpe as anotações atuais antes de trocar a fonte de slides.');return}
+    nativeCurrent.current?.dispose(); nativeCurrent.current = null
+    setNativeSource(null); setNativeError(''); setSlideIndex(0); annotations.setActiveSlide(0)
+  }
   const goToSlide = (index: number) => {
     if (index < 0 || index >= slides.length) return
     setSlideIndex(index)
@@ -668,7 +729,7 @@ const Estudio = () => {
   }
 
   const recording = recorder.status === 'recording' || recorder.status === 'paused'
-  const locked = starting || countdown !== null || recording || busy || blockActive || recorder.status === 'processing'
+  const locked = nativeLoading || importing || starting || countdown !== null || recording || busy || blockActive || recorder.status === 'processing'
 
   return (
     <div className="mx-auto w-full max-w-[1600px] px-4 py-5">
@@ -748,6 +809,7 @@ const Estudio = () => {
             variant="outline"
             size="sm"
             className="gap-2"
+            disabled={nativeLoading}
             onClick={() => setUseScreen((v) => !v)}
           >
             <MonitorUp className="h-4 w-4" />
@@ -1268,11 +1330,22 @@ const Estudio = () => {
               </TabsList>
 
               <TabsContent value="slides" className="m-0 p-3">
+                <section className="mb-3 space-y-2 rounded border p-3" aria-label="Apresentações RV locais">
+                  <Label htmlFor="native-deck">Apresentação RV deste navegador</Label>
+                  <select id="native-deck" className="w-full rounded border bg-background p-2 text-xs" value={nativeId} disabled={locked} onChange={e=>setNativeId(e.target.value)}>
+                    <option value="">Selecione uma apresentação</option>
+                    {authoring.docs.map(d=><option key={d.id} value={d.id}>{d.title}</option>)}
+                  </select>
+                  <Button size="sm" variant="outline" className="w-full" disabled={locked || !nativeId || !user?.id} onClick={loadNative}>{nativeLoading ? nativeProgress : 'Usar na gravação'}</Button>
+                  {authoring.failure && <p role="alert" className="text-xs text-destructive">Não foi possível ler as apresentações locais.</p>}
+                  {nativeError && <p role="alert" className="text-xs text-destructive">{nativeError}</p>}
+                  {nativeDeck ? <><p className="text-xs">Fonte local: {nativeDeck.title} · {nativeDeck.frames.length} quadros</p><Button size="sm" variant="outline" disabled={locked} onClick={restoreStored}>Voltar aos slides do projeto</Button></> : <p className="text-xs text-muted-foreground">Quadros estáticos com revelações progressivas. Não envia os slides ao servidor.</p>}
+                </section>
                 <Button
                   variant="outline"
                   className="w-full gap-2 border-dashed"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={importing}
+                  disabled={locked || Boolean(nativeDeck)}
                 >
                   {importing ? (
                     <Loader2 className="h-4 w-4 animate-spin" />
@@ -1297,14 +1370,14 @@ const Estudio = () => {
                       }`}
                     >
                       <img
-                        src={slideImageUrl(slide)}
+                        src={nativeDeck?.frames[index]?.url ?? slideImageUrl(slide)}
                         alt={slide.title}
                         className="aspect-video w-full object-cover"
                       />
                       <span className="absolute bottom-0 left-0 right-0 bg-black/55 px-1 py-0.5 text-left text-[9px] text-white/90">
                         {index + 1}
                       </span>
-                      <span
+                      {!nativeDeck && !locked && <span
                         role="button"
                         tabIndex={0}
                         onClick={(e) => {
@@ -1317,7 +1390,7 @@ const Estudio = () => {
                         className="absolute right-1 top-1 hidden rounded bg-black/60 p-1 text-white group-hover:block"
                       >
                         <Trash2 className="h-3 w-3" />
-                      </span>
+                      </span>}
                     </button>
                   ))}
                 </div>
