@@ -1,3 +1,5 @@
+// @vitest-environment node
+import { zipSync, unzipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
 import { createPilotPresentation } from '@/lib/presentations/document'
 import { exportRvDeck, importRvDeck } from '@/lib/presentations/rvdeck'
@@ -30,8 +32,10 @@ describe('RVDeck', () => {
     original.sha256 = await hashAsset(original.original)
     document.scenes[0].objects[0].assetId = original.id
     const deck = await exportRvDeck(document, [original])
-    const parsed = JSON.parse(await deck.text())
-    parsed.assets.push(parsed.assets[0])
-    await expect(importRvDeck(new Blob([JSON.stringify(parsed)], { type: 'application/json' }))).rejects.toThrow('Metadados')
+    const parsed = unzipSync(new Uint8Array(await deck.arrayBuffer()))
+    const manifest = JSON.parse(new TextDecoder().decode(parsed['manifest.json']))
+    manifest.assets.push(manifest.assets[0])
+    const malformed = zipSync({ ...parsed, 'manifest.json': new TextEncoder().encode(JSON.stringify(manifest)) })
+    await expect(importRvDeck(new Blob([malformed], { type: 'application/vnd.raciocinio-vivo.rvdeck+zip' }))).rejects.toThrow('Hash do manifesto')
   })
 })
