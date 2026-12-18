@@ -1,3 +1,7 @@
+import 'fake-indexeddb/auto'
+import { afterEach } from 'vitest'
+import { cleanup } from '@testing-library/react'
+afterEach(() => cleanup())
 /**
  * Setup global do Vitest (jsdom).
  * Nada de dependências externas: o projeto não pode instalar pacotes de teste

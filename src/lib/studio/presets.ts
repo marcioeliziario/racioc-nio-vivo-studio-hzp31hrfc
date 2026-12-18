@@ -160,6 +160,10 @@ export const pickMimeType = (): string => {
     'video/webm',
   ]
   if (typeof MediaRecorder === 'undefined') return ''
+  // Alguns navegadores antigos e doubles de teste expõem MediaRecorder sem
+  // isTypeSupported. Nesse caso, deixar o construtor decidir pelo contêiner
+  // padrão mantém a gravação utilizável sem mascarar a ausência da API.
+  if (typeof MediaRecorder.isTypeSupported !== 'function') return 'video/webm'
   for (const type of candidates) {
     try {
       if (MediaRecorder.isTypeSupported(type)) return type

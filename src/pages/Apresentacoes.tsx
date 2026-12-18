@@ -1,0 +1,180 @@
+import { EdemaControlContext, type EdemaState } from '@/components/studio/EdemaSimulation'
+import { createPortal } from 'react-dom'
+import { createLibrary, type LibraryAssetMeta } from '@/lib/presentations/library'
+import { exportRvDeck, importRvDeck } from '@/lib/presentations/rvdeck'
+import { useEffect, useRef, useState } from 'react'
+import { ScientificVisual } from '@/components/studio/ScientificVisual'
+import { z } from 'zod'
+import { useStudioAuth } from '@/context/StudioAuth'
+import { createPilotPresentation, visibleObjects, type EducationalObject, type PresentationDocument } from '@/lib/presentations/document'
+
+const objectSchema = z.object({ id: z.string(), kind: z.enum(['titulo', 'texto', 'pergunta', 'quadro', 'diagrama', 'grafico', 'simulacao']), title: z.string(), content: z.string(), revealAt: z.number().int().min(0).max(50), references: z.array(z.string()), reviewStatus: z.enum(['em_revisao', 'aprovado']), assetId: z.string().optional(), assetSha256: z.string().optional(), assetCaption: z.string().optional(), assetOpacity: z.number().min(0).max(1).optional(), assetRotation: z.number().finite().optional(), assetScale: z.number().positive().max(20).optional(), assetLayer: z.number().int().optional(), layout: z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().positive().max(1),height:z.number().positive().max(1),cropX:z.number().min(0).max(1).optional(),cropY:z.number().min(0).max(1).optional(),cropWidth:z.number().positive().max(1).optional(),cropHeight:z.number().positive().max(1).optional()}).optional(), annotation: z.object({type:z.enum(['arrow','circle','marker','text']),x:z.number().min(0).max(1),y:z.number().min(0).max(1),width:z.number().min(0).max(1).optional(),height:z.number().min(0).max(1).optional(),text:z.string().optional(),color:z.string().optional()}).optional(), motion: z.object({enter:z.enum(['none','fade','rise','zoom']).optional(),durationMs:z.number().int().min(0).max(60000).optional(),delayMs:z.number().int().min(0).max(60000).optional()}).optional(), visual: z.discriminatedUnion('type', [z.object({type:z.literal('edema')}),z.object({type:z.literal('flow'),nodes:z.array(z.string()).max(40)}), z.object({type:z.literal('curve'),xLabel:z.string(),yLabel:z.string(),series:z.array(z.object({label:z.string(),values:z.array(z.number().min(0).max(100)).min(2).max(100)})).min(1).max(6)})]).optional() })
+const sceneSchema = z.object({ id: z.string(), title: z.string(), teacherNotes: z.string(), objects: z.array(objectSchema) })
+const documentSchema = z.object({ schemaVersion: z.literal(1), id: z.string(), title: z.string(), course: z.string(), module: z.string(), reviewStatus: z.enum(['em_revisao', 'aprovado']), scenes: z.array(sceneSchema).min(1) }).superRefine((document, ctx) => {
+  const ids = [document.id, ...document.scenes.flatMap(scene => [scene.id, ...scene.objects.map(object => object.id)])]
+  const duplicates = ids.filter((value, index) => ids.indexOf(value) !== index)
+  if (duplicates.length) ctx.addIssue({ code: z.ZodIssueCode.custom, message: `IDs duplicados: ${[...new Set(duplicates)].join(', ')}` })
+})
+const presentationsKey = (userId: string | undefined) => `rv-studio-presentations-v1:${userId ?? 'local'}`
+const loadDocuments = (key: string) => {
+  try {
+    const raw = localStorage.getItem(key)
+    return { docs: raw ? z.array(documentSchema).parse(JSON.parse(raw)) : [], failure: false }
+  } catch {
+    return { docs: [] as PresentationDocument[], failure: true }
+  }
+}
+const saveDocuments = (key: string, docs: PresentationDocument[]) => localStorage.setItem(key, JSON.stringify(docs))
+const exportDocument = (doc: PresentationDocument) => JSON.stringify(doc, null, 2)
+
+const uid = () => crypto.randomUUID()
+const emptyScene = () => ({ id: uid(), title: 'Novo slide', teacherNotes: '', objects: [] as EducationalObject[] })
+const emptyDoc = (): PresentationDocument => ({ schemaVersion: 1, id: uid(), title: 'Nova apresentação', course: '', module: '', reviewStatus: 'em_revisao', scenes: [emptyScene()] })
+const clone = <T,>(value: T): T => structuredClone(value)
+const button = 'rounded border border-[#c4cfc7] bg-white px-3 py-2 text-sm hover:bg-[#e8efe9]'
+const field = 'w-full rounded border border-[#c4cfc7] bg-white px-2 py-1.5 text-sm'
+
+function ConceptualFrankStarlingChart() {
+  const points = [
+    { x: 42, y: 166, label: 'Enchimento baixo', description: 'Representação conceitual: desempenho relativo baixo' },
+    { x: 86, y: 136, label: 'Enchimento intermediário', description: 'Representação conceitual: desempenho relativo crescente' },
+    { x: 130, y: 108, label: 'Faixa de melhor resposta', description: 'Representação conceitual: resposta relativamente maior' },
+    { x: 174, y: 92, label: 'Platô conceitual', description: 'Representação conceitual: aumento adicional com resposta limitada' },
+    { x: 218, y: 98, label: 'Além da faixa', description: 'Representação conceitual: desempenho pode reduzir' },
+  ]
+  const path = points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${point.x} ${point.y}`).join(' ')
+  return <figure aria-labelledby="frank-starling-title" className="rounded border border-[#c4cfc7] bg-white p-4 text-[#344E43]">
+    <figcaption id="frank-starling-title" className="mb-3 font-semibold">Enchimento e desempenho · representação conceitual</figcaption>
+    <p className="mb-3 text-xs text-slate-600">Curva ilustrativa sem escala, números ou valor clínico. Use como apoio à discussão, nunca como ferramenta de decisão.</p>
+    <svg className="h-auto w-full overflow-visible" viewBox="0 0 250 205" role="img" aria-describedby="frank-starling-description">
+      <desc id="frank-starling-description">Curva conceitual ascendente que atinge um platô e depois declina levemente.</desc>
+      <line x1="32" y1="178" x2="232" y2="178" stroke="#9aa8a0" strokeWidth="1" />
+      <line x1="32" y1="178" x2="32" y2="28" stroke="#9aa8a0" strokeWidth="1" />
+      <path d="M 32 145 C 88 115, 116 70, 164 70 C 192 70, 206 88, 224 112" fill="none" stroke="#527866" strokeWidth="2" strokeLinecap="round" />
+      <path d={path} fill="none" stroke="#b9822d" strokeWidth="1.5" strokeDasharray="5 4" opacity="0.75" />
+      {points.map(point => <circle key={point.x} cx={point.x} cy={point.y} r="5" fill="#527866" stroke="#fff" strokeWidth="2" tabIndex={0} aria-label={`${point.label}. ${point.description}`}><title>{point.label}</title></circle>)}
+      <text x="122" y="201" textAnchor="middle" fontSize="10" fill="#344E43">Enchimento ventricular (conceitual)</text>
+      <text x="12" y="104" textAnchor="middle" fontSize="10" fill="#344E43" transform="rotate(-90 12 104)">Desempenho (conceitual)</text>
+    </svg>
+    <details className="mt-3 text-xs">
+      <summary className="cursor-pointer font-semibold">Tabela acessível da figura</summary>
+      <table className="mt-2 w-full border-collapse text-left"><caption className="sr-only">Pontos conceituais da curva</caption><thead><tr><th className="border-b p-1">Faixa</th><th className="border-b p-1">Leitura didática</th></tr></thead><tbody>{points.map(point => <tr key={point.label}><th className="border-b p-1 font-normal">{point.label}</th><td className="border-b p-1">{point.description}</td></tr>)}</tbody></table>
+    </details>
+  </figure>
+}
+
+export default function Apresentacoes() {
+  const { user } = useStudioAuth()
+  const key = presentationsKey(user?.id)
+  const [initial] = useState(() => loadDocuments(key))
+  const [docs, setDocs] = useState<PresentationDocument[]>(initial.docs)
+  const library = useRef(createLibrary())
+  const [libraryAssets, setLibraryAssets] = useState<LibraryAssetMeta[]>([])
+  const [libraryQuery, setLibraryQuery] = useState('')
+  const [libraryCategory, setLibraryCategory] = useState('')
+  const [libraryCourse, setLibraryCourse] = useState('')
+  const [libraryTheme, setLibraryTheme] = useState('')
+  const [libraryFavoritesOnly, setLibraryFavoritesOnly] = useState(false)
+  const [libraryError, setLibraryError] = useState('')
+  const [assetUrls, setAssetUrls] = useState<Record<string, string>>({})
+  const [editingAsset, setEditingAsset] = useState<string | null>(null)
+  const [assetMessage, setAssetMessage] = useState('')
+  const [rvDeckError, setRvDeckError] = useState('')
+  const [active, setActive] = useState<string | null>(null)
+  const [sceneId, setSceneId] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(null)
+  const [presenting, setPresenting] = useState(false)
+  const projection = useRef<Window | null>(null)
+  const [projectionError, setProjectionError] = useState('')
+  const [showNotes,setShowNotes] = useState(false)
+  const [step, setStep] = useState(0)
+  const [error, setError] = useState('')
+  const [codeDraft, setCodeDraft] = useState('')
+  const [codeError, setCodeError] = useState('')
+  const importCode = () => {
+    try {
+      if (new Blob([codeDraft]).size > 5_000_000) throw Error('size')
+      const parsed = documentSchema.parse(JSON.parse(codeDraft))
+      const imported = {...parsed, id: uid(), reviewStatus: 'em_revisao' as const, scenes: parsed.scenes.map(s => ({...s, id: uid(), objects: s.objects.map(o => ({...o, id: uid(), reviewStatus: 'em_revisao' as const}))}))}
+      change(items => items.push(imported)); open(imported); setCodeDraft(''); setCodeError('')
+    } catch { setCodeError('Código JSON inválido ou incompatível. Nenhuma apresentação foi alterada.') }
+  }
+  const [past, setPast] = useState<PresentationDocument[][]>([])
+  const [future, setFuture] = useState<PresentationDocument[][]>([])
+  const doc = docs.find(d => d.id === active)
+  const scene = doc?.scenes.find(s => s.id === sceneId) ?? doc?.scenes[0]
+  const object = scene?.objects.find(o => o.id === selected)
+  useEffect(() => { let cancelled = false; void library.current.list(user?.id ?? 'local').then(items => { if (!cancelled) setLibraryAssets(items) }).catch(error => { if (!cancelled) setLibraryError(error instanceof Error ? error.message : 'Biblioteca indisponível') }); return () => { cancelled = true; Object.values(assetUrls).forEach(URL.revokeObjectURL) } }, [user?.id])
+  const addLibraryAsset = async (file: File | undefined, kind: 'image' | 'audio') => { if (!file) return; try { const asset = await library.current.add(user?.id ?? 'local', file, { kind, title: file.name.replace(/\.[^.]+$/, '') }); setLibraryAssets(items => [asset, ...items.filter(item => item.id !== asset.id)]); setLibraryError('') } catch (error) { setLibraryError(error instanceof Error ? error.message : 'Não foi possível importar o recurso') } }
+  const updateLibraryAsset = async (assetId: string, patch: Parameters<ReturnType<typeof createLibrary>['update']>[2]) => { try { const updated = await library.current.update(user?.id ?? 'local', assetId, patch); setLibraryAssets(items => items.map(item => item.id === updated.id ? updated : item)); setAssetMessage('Metadados salvos'); setEditingAsset(null) } catch (error) { setLibraryError(error instanceof Error ? error.message : 'Não foi possível salvar os metadados') } }
+  const toggleFavorite = (asset: LibraryAssetMeta) => void updateLibraryAsset(asset.id, { favorite: !asset.favorite })
+  const removeLibraryAsset = async (asset: LibraryAssetMeta) => { try { await library.current.remove(user?.id ?? 'local', asset.id, docs); setLibraryAssets(items => items.filter(item => item.id !== asset.id)); const url = assetUrls[asset.id]; if (url) { URL.revokeObjectURL(url); setAssetUrls(current => { const next = {...current}; delete next[asset.id]; return next }) } setAssetMessage('Recurso excluído') } catch (error) { setLibraryError(error instanceof Error ? error.message : 'Recurso não pode ser excluído') } }
+  const previewAsset = async (asset: LibraryAssetMeta) => { if (assetUrls[asset.id]) return; const url = await library.current.originalUrl(user?.id ?? 'local', asset.id); if (url) setAssetUrls(current => ({...current, [asset.id]: url})) }
+  const insertLibraryAsset = (asset: LibraryAssetMeta) => { if (!scene) return; const object: EducationalObject = { id: uid(), kind: asset.kind === 'image' ? 'quadro' : 'texto', title: asset.title, content: asset.description, assetId: asset.id, assetSha256: asset.sha256, assetCaption: asset.title, assetOpacity: 1, assetRotation: 0, assetScale: 1, assetLayer: 0, revealAt: 0, references: [], reviewStatus: 'em_revisao' }; updateScene(current => current.objects.push(object)); setSelected(object.id) }
+  const filteredLibrary = libraryAssets.filter(asset => `${asset.title} ${asset.category} ${asset.tags.join(' ')}`.toLowerCase().includes(libraryQuery.toLowerCase()) && (!libraryCategory || asset.category === libraryCategory) && (!libraryCourse || asset.course === libraryCourse) && (!libraryTheme || asset.theme === libraryTheme) && (!libraryFavoritesOnly || asset.favorite))
+  const renderVisual = (o:EducationalObject) => o.kind==='grafico' && !o.visual && o.id==='curva' ? <ConceptualFrankStarlingChart/> : <ScientificVisual object={o}/>
+  const [experienceStates,setExperienceStates]=useState<Record<string,EdemaState>>({})
+  const updateExperience=(id:string,state:EdemaState)=>setExperienceStates(prev=>({...prev,[id]:state}))
+  const [projectionRoot,setProjectionRoot]=useState<HTMLElement|null>(null)
+  useEffect(()=>{
+    if(!presenting){projection.current?.close();projection.current=null;setProjectionRoot(null)}
+  },[presenting])
+  useEffect(()=>()=>{projection.current?.close()},[])
+  const openProjection = () => {
+    if(projection.current && !projection.current.closed){projection.current.focus();return}
+    const w=window.open('','_blank','popup,width=1280,height=720')
+    if(!w){setProjectionError('Permita pop-ups para abrir a projeção.');return}
+    projection.current=w
+    try{
+      w.document.title='Raciocínio Vivo | Projeção'
+      w.document.body.style.cssText='margin:0;background:#F4EFE5;color:#344E43;padding:3vw;font:20px system-ui'
+      document.querySelectorAll('style,link[rel="stylesheet"]').forEach(el=>w.document.head.appendChild(el.cloneNode(true)))
+      const root=w.document.createElement('main');root.id='rv-projection';w.document.body.replaceChildren(root)
+      setProjectionRoot(root)
+      w.addEventListener('pagehide',()=>{if(projection.current===w){projection.current=null;setProjectionRoot(null)}},{once:true})
+      setProjectionError('')
+    }catch{w.close();projection.current=null;setProjectionRoot(null);setProjectionError('Falha ao abrir a projeção.')}
+  }
+  useEffect(() => { if (initial.failure) return; try { saveDocuments(key, docs); setError(''); void Promise.all(docs.map(document => library.current.savePresentation(user?.id ?? 'local', document))).catch(() => setLibraryError('Não foi possível atualizar a cópia da biblioteca')) } catch { setError('Não foi possível salvar neste navegador. Exporte uma cópia antes de sair.') } }, [docs, key, initial.failure, user?.id])
+  const change = (fn: (items: PresentationDocument[]) => void) => {
+    setPast(p => [...p.slice(-29), clone(docs)]); setFuture([])
+    const next = clone(docs); fn(next); setDocs(next)
+  }
+  const update = (fn: (d: PresentationDocument) => void) => change(items => { const d = items.find(x => x.id === active); if (d) fn(d) })
+  const updateScene = (fn: (s: NonNullable<typeof scene>) => void) => update(d => { const s = d.scenes.find(x => x.id === scene?.id); if (s) fn(s) })
+  const open = (d: PresentationDocument) => { setActive(d.id); setSceneId(d.scenes[0]?.id ?? null); setSelected(null); setPresenting(false); setStep(0) }
+  const addDoc = (pilot = false) => { const d = pilot ? { ...createPilotPresentation(), id: uid() } : emptyDoc(); change(items => items.push(d)); open(d) }
+  const download = () => { if (!doc) return; const u = URL.createObjectURL(new Blob([exportDocument(doc)], {type:'application/json'})); const a = document.createElement('a'); a.href = u; a.download = 'apresentacao-raciocinio-vivo.json'; a.click(); URL.revokeObjectURL(u) }
+  const downloadRvDeck = async () => { if (!doc) return; try { const selectedAssets = await Promise.all(doc.scenes.flatMap(scene => scene.objects.map(object => object.assetId)).filter((assetId): assetId is string => Boolean(assetId)).map(assetId => library.current.get(user?.id ?? 'local', assetId))); const assets = selectedAssets.filter((asset): asset is NonNullable<typeof asset> => Boolean(asset)); const deck = await exportRvDeck(doc, assets); const url = URL.createObjectURL(deck); const link = document.createElement('a'); link.href = url; link.download = `${doc.title.replace(/[^a-z0-9]+/gi,'-').toLowerCase() || 'apresentacao'}.rvdeck`; link.click(); setTimeout(()=>URL.revokeObjectURL(url), 1000); setRvDeckError('') } catch (error) { setRvDeckError(error instanceof Error ? error.message : 'Não foi possível exportar o RVDeck') } }
+  const importRvDeckFile = async (file: File | undefined) => { if (!file) return; try { const recovered = await importRvDeck(file); const imported = { ...recovered.document, id: uid(), scenes: recovered.document.scenes.map(scene => ({...scene, id: uid(), objects: scene.objects.map(object => ({...object, id: uid()}))})) }; const assetIdMap = new Map<string,string>(); for (const asset of recovered.assets) { const importedAsset = await library.current.add(user?.id ?? 'local', asset.original, {kind:asset.kind, title:asset.title}); assetIdMap.set(asset.id, importedAsset.id) } imported.scenes.forEach(scene => scene.objects.forEach(object => { if (object.assetId) object.assetId = assetIdMap.get(object.assetId) ?? object.assetId })); change(items=>items.push(imported)); open(imported); setRvDeckError('') } catch (error) { setRvDeckError(error instanceof Error ? error.message : 'Não foi possível importar o RVDeck; nenhum dado foi alterado') } }
+  const importFile = async (file: File | undefined) => {
+    if (!file) return
+    try {
+      if (file.size > 5_000_000) throw new Error('Arquivo excede 5 MB')
+      const parsed = documentSchema.parse(JSON.parse(await file.text()))
+      const imported = { ...parsed, id: uid() }
+      change(items => items.push(imported)); open(imported); setError('')
+    } catch { setError('Não foi possível importar o arquivo. Use um JSON válido exportado pelo Studio, com até 5 MB.') }
+  }
+  const undo = () => { if (!past.length) return; setFuture(f => [clone(docs), ...f]); setDocs(past[past.length - 1]); setPast(p => p.slice(0, -1)) }
+  const redo = () => { if (!future.length) return; setPast(p => [...p, clone(docs)]); setDocs(future[0]); setFuture(f => f.slice(1)) }
+  if (initial.failure) return <div className="mx-auto max-w-5xl p-6"><h1 className="font-display text-3xl">Não foi possível abrir as apresentações</h1><p role="alert" className="my-3">O armazenamento está indisponível ou os dados não puderam ser lidos. Nenhum dado foi substituído. Preserve os dados do navegador e procure suporte antes de tentar recuperá-los.</p></div>
+  if (!doc) return <div className="mx-auto max-w-5xl p-6"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#527866]">Raciocínio Vivo · Studio de autoria</p><h1 className="mt-2 font-display text-3xl">Apresentações</h1><p className="my-3 max-w-3xl text-sm text-slate-600">Crie materiais editáveis para aulas e gravações. Projetos ficam somente neste navegador; exporte o JSON para backup ou transferência. Não use dados identificáveis de pacientes.</p><div className="my-5 flex flex-wrap gap-2"><button className={button} onClick={() => addDoc()}>Criar apresentação</button><button className={button} onClick={() => addDoc(true)}>Criar demonstração clínica</button><label className={button}>Importar JSON<input className="sr-only" type="file" accept="application/json,.json" onChange={e => { void importFile(e.target.files?.[0]); e.target.value = '' }}/></label></div><details className="my-5 rounded border border-[#B5A17B] bg-[#F4EFE5] p-4 text-[#344E43]"><summary className="cursor-pointer font-semibold">Importar código RV Slides (JSON)</summary><p className="my-2 text-sm">Cole um documento JSON no formato atual do Studio. YAML e mídia animada ainda não são suportados.</p><textarea aria-label="Código RV Slides" className={field + ' min-h-48 font-mono'} value={codeDraft} onChange={e=>setCodeDraft(e.target.value)}/><button className={button} disabled={!codeDraft.trim()} onClick={importCode}>Criar apresentação pelo código</button>{codeError && <p role="alert" className="text-red-700">{codeError}</p>}</details><div className="grid gap-2">{docs.map(d => <button key={d.id} className={`${button} block w-full text-left`} onClick={() => open(d)}><span className="font-semibold">{d.title}</span><span className="ml-2 text-xs text-slate-500">{d.scenes.length} slides · {d.reviewStatus === 'em_revisao' ? 'Em revisão' : 'Aprovado'}</span></button>)}</div>{error && <p role="alert" className="mt-4 text-sm text-red-700">{error}</p>}</div>
+  if (presenting && scene) return <div className="min-h-screen bg-[#344E43] p-6 text-white"><div className="mx-auto max-w-5xl"><p className="mb-2 text-sm">Material demonstrativo em revisão · {doc.title}</p><EdemaControlContext.Provider value={{states:experienceStates,update:updateExperience,publicView:false}}><div id="rv-public-scene" className="min-h-[50vh] rounded bg-[#F4EFE5] p-10 text-[#344E43]"><h1 className="font-display text-4xl">{scene.title}</h1><div className="mt-8 space-y-5">{visibleObjects(scene, step).map(o => <section key={o.id}><h2 className="text-xl font-bold">{o.title}</h2><p className="whitespace-pre-wrap text-lg">{o.content}</p>{renderVisual(o)}</section>)}</div></div></EdemaControlContext.Provider>{projectionRoot&&createPortal(<EdemaControlContext.Provider value={{states:experienceStates,update:updateExperience,publicView:true}}><div id="rv-audience-scene" className="min-h-[50vh] rounded bg-[#F4EFE5] p-10 text-[#344E43]"><h1 className="font-display text-4xl">{scene.title}</h1><div className="mt-8 space-y-5">{visibleObjects(scene, step).map(o => <section key={o.id}><h2 className="text-xl font-bold">{o.title}</h2><p className="whitespace-pre-wrap text-lg">{o.content}</p>{renderVisual(o)}</section>)}</div></div></EdemaControlContext.Provider>,projectionRoot)}<div className="my-4 flex flex-wrap gap-2"><button className={`${button} text-black`} onClick={() => { const i = doc.scenes.findIndex(s => s.id === scene.id); if (step > 0) setStep(step - 1); else if (i > 0) { setSceneId(doc.scenes[i-1].id); setStep(0) } }}>Anterior</button><button className={`${button} text-black`} onClick={() => { const max = Math.max(0, ...scene.objects.map(o => o.revealAt)); const i = doc.scenes.findIndex(s => s.id === scene.id); if (step < max) setStep(step + 1); else if (i < doc.scenes.length-1) { setSceneId(doc.scenes[i+1].id); setStep(0) } }}>Próximo / revelar</button><button className={`${button} text-black`} onClick={openProjection}>Abrir projeção</button><button className={`${button} text-black`} onClick={() => setShowNotes(v=>!v)}>{showNotes ? "Ocultar notas" : "Mostrar notas"}</button><button className={`${button} text-black`} onClick={() => setPresenting(false)}>Sair da apresentação</button></div>{projectionError && <p role="alert">{projectionError}</p>}<p className="my-2 text-sm">Próxima cena: {doc.scenes[doc.scenes.findIndex(s=>s.id===scene.id)+1]?.title||'Fim da apresentação'} · Etapa {step}/{Math.max(0,...scene.objects.map(o=>o.revealAt))}</p>{showNotes&&<aside className="whitespace-pre-wrap rounded border border-white/30 p-3">{scene.teacherNotes||'Sem notas.'}</aside>}</div></div>
+  return <div className="mx-auto max-w-[1600px] p-5"><div className="flex flex-wrap items-center gap-2"><button className={button} onClick={() => setActive(null)}>Apresentações</button><input aria-label="Título da apresentação" className={`${field} max-w-sm`} value={doc.title} onChange={e => update(d => {d.title = e.target.value})}/><button className={button} onClick={undo} disabled={!past.length}>Desfazer</button><button className={button} onClick={redo} disabled={!future.length}>Refazer</button><button className={button} onClick={download}>Exportar JSON</button><button className={button} onClick={()=>void downloadRvDeck()}>Exportar RVDeck</button><label className={button}>Importar RVDeck<input className="sr-only" type="file" accept="application/vnd.raciocinio-vivo.rvdeck+json,.rvdeck" onChange={e=>{void importRvDeckFile(e.target.files?.[0]);e.target.value='' }}/></label><button className={button} onClick={() => {setExperienceStates({});setStep(0);setPresenting(true)}}>Apresentar</button></div><p className="my-3 text-xs text-slate-600">Salvo somente neste navegador. Exporte JSON para manter uma cópia. Não insira dados de pacientes. {error} {rvDeckError&&<span role="alert" className="text-red-700">{rvDeckError}</span>}</p><div className="grid gap-4 lg:grid-cols-[200px_minmax(0,1fr)_270px]"><aside className="space-y-2"><h2 className="font-semibold">Slides</h2>{doc.scenes.map((s,i) => <button key={s.id} className={`${button} block w-full text-left ${scene?.id === s.id ? 'border-[#527866] bg-[#e8efe9]' : ''}`} onClick={() => {setSceneId(s.id);setSelected(null)}}>{i+1}. {s.title}</button>)}<button className={button} onClick={() => {const s=emptyScene();update(d => d.scenes.push(s));setSceneId(s.id);setSelected(null)}}>Adicionar slide</button></aside>{scene && <main><label className="text-sm font-semibold">Título do slide<input className={field} value={scene.title} onChange={e => updateScene(s => {s.title=e.target.value})}/></label><div className="mt-3 min-h-[360px] space-y-3 rounded border bg-[#F4EFE5] p-6">{scene.objects.map(o => <article key={o.id} className={`block w-full rounded border p-3 text-left ${selected === o.id ? 'border-[#527866] bg-white' : 'border-transparent'}`}><button type="button" className="block w-full text-left" onClick={() => setSelected(o.id)}><strong>{o.title || 'Objeto sem título'}</strong><span className="block whitespace-pre-wrap">{o.content}</span><small>Revelação {o.revealAt}</small></button>{renderVisual(o)}</article>)}</div><div className="mt-3 flex flex-wrap gap-2">{(['titulo','texto','pergunta','quadro','diagrama','grafico','simulacao'] as const).map(kind => <button className={button} key={kind} onClick={() => {const o: EducationalObject = {id:uid(),kind,title:kind==='simulacao'?'Palpação do edema':kind,...(kind==='simulacao'?{visual:{type:'edema' as const}}:{}),content:'',revealAt:0,references:[],reviewStatus:'em_revisao'}; updateScene(s => s.objects.push(o));setSelected(o.id)}}>+ {kind}</button>)}</div><div className="my-3 flex flex-wrap items-center gap-2"><input aria-label="Pesquisar biblioteca" className={field + ' max-w-sm'} placeholder="Pesquisar recursos" value={libraryQuery} onChange={e=>setLibraryQuery(e.target.value)}/><input aria-label="Filtrar categoria" className={field+' max-w-40'} placeholder="Categoria" value={libraryCategory} onChange={e=>setLibraryCategory(e.target.value)}/><input aria-label="Filtrar curso" className={field+' max-w-40'} placeholder="Curso" value={libraryCourse} onChange={e=>setLibraryCourse(e.target.value)}/><input aria-label="Filtrar tema" className={field+' max-w-40'} placeholder="Tema" value={libraryTheme} onChange={e=>setLibraryTheme(e.target.value)}/><label className="flex items-center gap-1 text-sm"><input type="checkbox" checked={libraryFavoritesOnly} onChange={e=>setLibraryFavoritesOnly(e.target.checked)}/>Favoritos</label><label className={button}>Importar imagem<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e=>{void addLibraryAsset(e.target.files?.[0],'image');e.target.value='' }}/></label><label className={button}>Importar áudio<input className="sr-only" type="file" accept="audio/*" onChange={e=>{void addLibraryAsset(e.target.files?.[0],'audio');e.target.value='' }}/></label><label className={button}>Colar imagem<input className="sr-only" type="file" accept="image/png,image/jpeg,image/webp,image/gif" onChange={e=>{void addLibraryAsset(e.target.files?.[0],'image');e.target.value='' }}/></label>{libraryError&&<span role="alert" className="text-sm text-red-700">{libraryError}</span>}</div><div className="mb-4 flex flex-wrap gap-2">{filteredLibrary.map(asset=><div key={asset.id} className="flex flex-wrap items-center gap-1 rounded border border-[#c4cfc7] bg-white p-1"><button type="button" className={button} onClick={()=>insertLibraryAsset(asset)} title={`${asset.category} · SHA-256 ${asset.sha256}`}>+ {asset.title} {asset.favorite?'★':''}</button><button type="button" className={button} onClick={()=>void previewAsset(asset)}>Prévia</button><button type="button" className={button} onClick={()=>toggleFavorite(asset)}>{asset.favorite?'Desfavoritar':'Favoritar'}</button><button type="button" className={button} onClick={()=>setEditingAsset(asset.id)}>Metadados</button><button type="button" className={button} onClick={()=>void removeLibraryAsset(asset)}>Excluir</button>{assetUrls[asset.id]&&asset.kind==='image'&&<img src={assetUrls[asset.id]} alt={asset.title} className="h-16 w-24 object-contain"/>}{assetUrls[asset.id]&&asset.kind==='audio'&&<audio src={assetUrls[asset.id]} controls preload="metadata"/>}{editingAsset===asset.id&&<div className="basis-full space-y-1 p-2"><input aria-label="Título do recurso" className={field} defaultValue={asset.title} onBlur={e=>void updateLibraryAsset(asset.id,{title:e.target.value})}/><input aria-label="Categoria do recurso" className={field} defaultValue={asset.category} onBlur={e=>void updateLibraryAsset(asset.id,{category:e.target.value})}/><input aria-label="Etiquetas do recurso" className={field} defaultValue={asset.tags.join(', ')} onBlur={e=>void updateLibraryAsset(asset.id,{tags:e.target.value.split(',').map(tag=>tag.trim()).filter(Boolean)})}/><textarea aria-label="Descrição do recurso" className={field} defaultValue={asset.description} onBlur={e=>void updateLibraryAsset(asset.id,{description:e.target.value})}/></div>}</div>)}</div>{assetMessage&&<p className="mb-2 text-sm text-[#527866]">{assetMessage}</p>}<label className="mt-4 block text-sm font-semibold">Notas do professor<textarea className={`${field} min-h-24`} value={scene.teacherNotes} onChange={e => updateScene(s => {s.teacherNotes=e.target.value})}/></label></main>}<aside><h2 className="mb-3 font-semibold">Propriedades</h2>{object ? <div className="space-y-3"><label className="block text-sm">Título<input className={field} value={object.title} onChange={e => updateScene(s => {s.objects.find(o=>o.id===object.id)!.title=e.target.value})}/></label><label className="block text-sm">Conteúdo<textarea className={`${field} min-h-36`} value={object.content} onChange={e => updateScene(s => {s.objects.find(o=>o.id===object.id)!.content=e.target.value})}/></label>{object.kind === "diagrama" && <label className="block text-sm">Fluxo (etapas separadas por →)<textarea className={field} value={object.visual?.type==="flow"?object.visual.nodes.join(" → "):object.content} onChange={e=>updateScene(s=>{s.objects.find(o=>o.id===object.id)!.visual={type:"flow",nodes:e.target.value.split("→").map(x=>x.trim()).slice(0,40)}})}/></label>}{object.kind==="grafico" && <CurveFields key={object.id} object={object} onChange={visual=>updateScene(s=>{s.objects.find(o=>o.id===object.id)!.visual=visual})}/>}<label className="block text-sm">Etapa de revelação<input className={field} type="number" min="0" max="50" value={object.revealAt} onChange={e => updateScene(s => {s.objects.find(o=>o.id===object.id)!.revealAt=Math.max(0, Math.min(50, Math.trunc(Number(e.target.value) || 0)))})}/></label><label className="block text-sm">Posição X<input className={field} type="number" min="0" max="1" step="0.01" value={object.layout?.x ?? 0.1} onChange={e=>updateScene(s=>{const target=s.objects.find(o=>o.id===object.id)!;target.layout={x:Number(e.target.value),y:target.layout?.y??0.1,width:target.layout?.width??0.8,height:target.layout?.height??0.5}})}/></label><label className="block text-sm">Largura<input className={field} type="number" min="0.05" max="1" step="0.01" value={object.layout?.width ?? 0.8} onChange={e=>updateScene(s=>{const target=s.objects.find(o=>o.id===object.id)!;target.layout={x:target.layout?.x??0.1,y:target.layout?.y??0.1,width:Number(e.target.value),height:target.layout?.height??0.5}})}/></label><label className="block text-sm">Entrada<input className={field} value={object.motion?.enter ?? 'none'} onChange={e=>updateScene(s=>{s.objects.find(o=>o.id===object.id)!.motion={...s.objects.find(o=>o.id===object.id)!.motion,enter:e.target.value as 'none'|'fade'|'rise'|'zoom'}})}/></label><button className={button} onClick={() => {updateScene(s => s.objects = s.objects.filter(o=>o.id!==object.id));setSelected(null)}}>Remover objeto</button></div> : <p className="text-sm text-slate-500">Selecione um objeto para editar.</p>}</aside></div></div>
+}
+
+type CurveVisual = Extract<NonNullable<EducationalObject['visual']>,{type:'curve'}>
+function CurveFields({object,onChange}:{object:EducationalObject;onChange:(visual:CurveVisual)=>void}) {
+  const visual:CurveVisual=object.visual?.type==='curve'?object.visual:{type:'curve',xLabel:'Enchimento',yLabel:'Desempenho',series:[{label:'Série conceitual',values:[10,30,55,75,85]}]}
+  const [draft,setDraft]=useState(()=>JSON.stringify(visual.series,null,2))
+  const [error,setError]=useState('')
+  return <div className="space-y-2">
+    <label className="block text-sm">Eixo horizontal<input className={field} value={visual.xLabel} onChange={e=>onChange({...visual,xLabel:e.target.value})}/></label>
+    <label className="block text-sm">Eixo vertical<input className={field} value={visual.yLabel} onChange={e=>onChange({...visual,yLabel:e.target.value})}/></label>
+    <label className="block text-sm">Séries JSON, escala ilustrativa 0 a 100<textarea className={field} rows={7} value={draft} onChange={e=>setDraft(e.target.value)}/></label>
+    <button className={button} onClick={()=>{try{const series=JSON.parse(draft);if(!Array.isArray(series)||series.length<1||series.length>6||!series.every(s=>typeof s.label==='string'&&Array.isArray(s.values)&&s.values.length>=2&&s.values.length<=100&&s.values.every((n:unknown)=>typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=100)))throw Error('invalid');onChange({...visual,series});setError('')}catch{setError('Séries inválidas. Os dados anteriores foram preservados.')}}}>Aplicar séries</button>
+    {error&&<p role="alert" className="text-red-700">{error}</p>}
+    <p className="text-xs">A escala é didática e não corresponde a medidas clínicas.</p>
+  </div>
+}
